@@ -19,6 +19,7 @@ Pairing two Macs with unequal RAM exposes a classic trap.
 
 | Sharding Mode | Memory Split | Usable VRAM (64 GB + 128 GB) | Effective Bandwidth | Sweet-Spot Models |
 | :--- | :---: | :---: | :---: | :--- |
+| **oMLX Unequal Pipeline (`--engine omlx`, + MTP)** | **31% / 69%** (`14L` + `31L`, Rank 0 on 128 GB) | **~145 GB** (40.5 GB + 102 GB) | **~819 GB/s + Lightning MTP** | **GLM-5.3-Flash 320B-A18B (`~135 GB`, 21 tok/s)** |
 | **Asymmetric Pipeline (`pipeline`, default)** | **32% / 68%** (proportional layers) | **~145 GB** (47 GB + 98 GB) | Single-stage (~546 GB/s max) | **Qwen3-235B-A22B-4bit (~132 GB)**, 120B–253B MoE |
 | **Symmetric Tensor (`tensor`)** | **50% / 50%** (`AllReduce` per block) | **~94 GB** (`2 × 47 GB` cap) | **~819 GB/s combined** | **Mistral-Large-123B-4bit (~70 GB)**, Qwen3-Next-80B (~46 GB), Llama-3.3-70B (~40 GB) |
 
@@ -49,6 +50,25 @@ Loading 132 GB of weights while Yoda still pins 20 GB of wired Metal buffers on 
 2. **Deadman restore:** On launch failure or `sanctum hive tb5 down`, all distributed ranks stop cleanly and every parked LaunchAgent bootstraps and kickstarts back to warm readiness.
 3. **Firewall diagnostics, never bypasses:** `sanctum hive tb5 status --probe-tcp` tests **bidirectional** TB5 TCP using each Mac's real MLX runtime binary. When macOS Application Firewall blocks an unsigned Homebrew or `uv` Python binary — or Stealth Mode drops ICMP ping — the probe flags the blocked direction and prints the exact `socketfilterfw` allowlist command.
 
+## Flagship 320B engine (`--engine omlx` + Lightning MTP)
+
+For heterogeneous pairs running frontier MoE checkpoints (`320B-A18B`), `--engine omlx` promotes the **largest-RAM Mac** (128 GB M4 Max) to Rank 0 coordinator, stages only each rank's required safetensors shards, arms **Lightning MTP** speculative drafting on Rank 0 (`depth=3`, replayed across worker ranks), and exposes an authenticated local loopback tunnel on `http://127.0.0.1:1340/v1`.
+
+Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.3-Flash-oQ3e-mtp`, 320B-A18B, zero LoRA, **28.3 s** cold cluster boot) against single-node Dragon (`Qwen3.8-27B + Dragon-2 LoRA`, M4 Pro 64 GB, DFlash-2 tuned to `bs=4` at `13.88 tok/s` pure decode):
+
+| Mode | Overall | Non-Identity (22 tasks) | Median Latency (p50) | Decode Speed |
+| :--- | :---: | :---: | :---: | :---: |
+| **Dragon (`27B + LoRA`, 1 Mac)** | 92.2% (`20/26`) | 92.9% (`18/22`) | 11.35 s | 13.88 tok/s pure |
+| **GLM-5.3 Direct (`128 tok`, No-Think)** | 92.1% (`20/26`) | **97.4%** (`20/22`) | **6.07 s (1.87× faster)** | **20.8 tok/s** (24.6 peak) |
+| **GLM-5.3 Reasoning-Low (`1024 tok`)** | **92.6%** (`20/26`) | **97.8%** (`20/22`) | 16.25 s | **21.3 tok/s** |
+
+### Zero-cloud `council-sovereign` routing in `proxyd`
+
+`proxyd` exposes the docked 320B cluster as the role-named **`council-sovereign`** seat (`http://127.0.0.1:1340`) and `sanctum-code` probes it as **`tb5_sovereign`**:
+
+- **Strict local-only failover when undocked:** If `:1340` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`) — confidential traffic never escapes to cloud APIs.
+- **Zero-downtime Council upgrade while parked:** When `sanctum hive tb5 up --engine omlx` parks `:1337`, `council-mlx` and `council-local-think` automatically route through `council-sovereign` (`:1340`) until `sanctum hive tb5 down` wakes Dragon back up.
+
 ## Operator commands (Apple-simple)
 
 ```bash
@@ -58,16 +78,16 @@ sanctum hive tb5 status --probe-tcp
 # 2. Prove live 2-Mac GPU all_sum latency and 64 MB bulk bandwidth across Thunderbolt 5
 sanctum hive tb5 bench
 
-# 3. Preview asymmetric pipeline launch command without touching Yoda
-sanctum hive tb5 up --model mlx-community/Qwen3-235B-A22B-4bit --dry-run
+# 3. Boot 320B GLM-5.3-Flash + Lightning MTP across 192 GB TB5 (one command, exposes :1340)
+sanctum hive tb5 up --engine omlx
 
-# 4. Park local Yoda MLX cleanly and boot the 192 GB cluster on http://127.0.0.1:1340/v1
-sanctum hive tb5 up --model mlx-community/Qwen3-235B-A22B-4bit
+# 4. Preview mlx-lm asymmetric pipeline launch without touching Yoda
+sanctum hive tb5 up --model mlx-community/Qwen3-235B-A22B-4bit --dry-run
 
 # 5. Force 50/50 tensor-parallel speed (~819 GB/s combined) for 70B–123B models
 sanctum hive tb5 up --model mlx-community/Mistral-Large-Instruct-2411-4bit --mode tensor
 
-# 6. Tear down the 192 GB cluster and unconditionally wake Yoda back up
+# 6. Tear down the 192 GB cluster, remove temp oMLX overrides, and unconditionally wake Yoda
 sanctum hive tb5 down
 ```
 
