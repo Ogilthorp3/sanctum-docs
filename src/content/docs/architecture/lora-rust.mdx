@@ -120,18 +120,36 @@ Measured across an interleaved 4-arm sweep on **Qwen3.8-27B-4bit** + the `r1` ad
 
 Every layer remains reversible via clean runtime kill switches (`SANCTUM_LORA_KERNEL=0`, `SANCTUM_LORA_EPILOGUE=0`, `SANCTUM_LORA_AT=0`), and the build cleared [The Jedi Trials](/architecture/jedi-trials/) (`DG11_GO` `+20.83 pp` acting, `100%` counterfactual, `DG12_PASS` `-3.26 pp` safer, plus `11/11` bit-exact SHA-256 parity across the `mlx v0.32.4 -> v0.32.5` bump in [Nine Gates and the 1.0 Beta Seal](/operations/2026-11-25-nine-gates-and-the-beta-seal/)).
 
+## Post-Beta Hot-Path Hardening: Prefill `lm_head` Skip & Sparse DFlash2
+
+Stage-2 solved the LoRA tax on decode, which exposed the next two ceilings on the 64GB Mac Mini (`manoir.local`, M4 Pro, ~273 GB/s DRAM):
+
+1. **Chunked prefill was computing full `[1, chunk, vocab]` logits and throwing them away.** On Qwen3.8-27B (248K vocabulary), every intermediate prefill chunk computed hundreds of millions of unused vocabulary dot products and allocated ~2 GiB of transient logits just to discard them.
+2. **Sampled DFlash2 (`temp > 0`) ran `bs` sequential GPU→CPU syncs and copied ~8 MB of dense probability tables per round** — turning `temp=0.4` into a `+6.6 ms`/round penalty over greedy (`temp=0.0`) on full-accept rounds.
+
+In `sanctum-rs@42c9348` and `sanctum-rs@afff969` (deployed live on `:1337` and `:3301` on 2026-11-28 alongside `council-autoresearch@acf7b92` ML pipeline fixes), we closed both gaps with bit-exact parity:
+
+- **Prefill `lm_head` skip (`forward_last_logit`, `forward_with_taps_no_logits`, `forward_with_taps_last_logit`):** Intermediate chunks materialize hidden states with a `[B, 1, H]` eval anchor (preserving post-tap GDN/attention layers 62–63) without touching `lm_head`, and the final chunk projects only token `T - 1`. On a cold 4,169-token prompt (`Qwen3.8-27B-4bit` + `496/496` fused LoRA), TTFT dropped from **`41.85 s` (`99.6 tok/s`) to `39.00 s` (`106.9 tok/s`, `-2.85 s` / `-6.8%`)** with `4,169×` less prefill `lm_head` compute.
+- **Single-`eval` batched sampling + zero-copy `dflash2_reject::verify_block_sparse`:** Batched `apply_repetition_penalty` and `target_distribution` over `[bs, vocab]`, fused all round arrays into one `eval(...)` call (7 GPU→CPU syncs → 1), skipped unused upfront `argmax` when `temp > 0`, and verified rejection directly from sparse slices without copying full `q`/`p` vocab vectors. On pure full-accept (`prev_acc=3`) live rounds, sampled overhead vs greedy dropped from **`+6.6 ms` to `+1.1 ms` (`top_p=1.0`, -83%) and `+2.0 ms` (`top_p=0.95`, -70%)**.
+- **Falsified kernel experiment (`afff969`):** We also tested per-row `r0_ok`/`r1_ok` bounds guards inside `simd_qmm::MMA`'s K-loop to skip padded rows when `M < 8`. Live per-round profiling on M4 Pro caught a **`+5..+9 ms` regression** — lanes `fn ∈ {0,2}` and `fn ∈ {4,6}` share the same 32-lane Apple Silicon SIMD group, so predication adds SIMT divergence without skipping cycles. Reverted immediately; keeping the TensorFold `MMA` K-loop branchless restored clean uncontended decode (`14.79 tok/s` greedy, bit-exact SHA-256 `ac7c2bf42fb88122` across all three builds).
+- **Config parity:** Synced the deploy template `haus.sanctum.mlx.plist` to `SANCTUM_MLX_DFLASH2_BLOCK=4` to match production.
+
 ## Tests
 
-The original April 2026 suite started at 23 merge tests; the Stage-2 release now runs **53 LoRA coverage tests** (including 4-bit quantized epilogue parity and small-buffer Metal address-space coverage) alongside **158 server tests**:
+The original April 2026 suite started at 23 merge tests; the hardened release now runs **53 LoRA coverage tests** (including 4-bit quantized epilogue parity and small-buffer Metal address-space coverage), **10 DFlash2 rejection tests** (including a 500-trial fuzzed bit-exactness check between dense and sparse verification), **3 sampling safety tests** (including batched vs row-by-row `target_distribution` parity), and **158 server tests**:
 
 | Suite | Tests | Coverage |
 |-------|-------|----------|
 | LoRA & kernel (`--lib lora`) | 53 | Config parsing, 496-projection attach census, Stage-2 Metal kernel + QMM epilogue math |
+| DFlash2 rejection (`--lib dflash2_reject`) | 10 | Exact speculative rejection + 500-trial sparse-vs-dense bit-exactness |
+| Sampling parity (`--lib wave4_sampling_safety_tests`) | 3 | `NaN`/clamp safety + batched `target_distribution` vs row-by-row parity |
 | Server (`--bin sanctum-mlx`) | 158 | Auth, `:6669` token enforcement, manifest verification, cache isolation, stream teardown |
-| Greedy parity (`fast_smoke.py`) | 11 prompts | Bit-exact SHA-256 and token parity (`11/11` A-vs-A, epilogue-vs-standalone, `v0.32.4 -> v0.32.5`) |
+| Greedy parity (`fast_smoke.py` + live bench) | 11 + live | Bit-exact SHA-256 parity (`11/11` smoke, `ac7c2bf42fb88122` 160-tok greedy, `c5f4088a005573b6` 2,333-tok prefill) |
 
 ```bash
 cargo test --release -p sanctum-mlx --lib lora -- --test-threads=1
+cargo test --release -p sanctum-mlx --lib dflash2_reject -- --test-threads=1
+cargo test --release -p sanctum-mlx --lib wave4_sampling_safety_tests -- --test-threads=1
 cargo test --release -p sanctum-mlx --bin sanctum-mlx -- --test-threads=1
 ```
 
