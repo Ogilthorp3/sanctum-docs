@@ -69,6 +69,25 @@ Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.
 - **Strict local-only failover when undocked:** If `:1340` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`) — confidential traffic never escapes to cloud APIs.
 - **Zero-downtime Council upgrade while parked:** When `sanctum hive tb5 up --engine omlx` parks `:1337`, `council-mlx` and `council-local-think` automatically route through `council-sovereign` (`:1340`) until `sanctum hive tb5 down` wakes Dragon back up.
 
+### Dragon autoresearch & Dragon-3 distillation (`council-autoresearch/rl/`)
+
+The `rl/` training harness integrates TB5 Sovereign 320B judging and offline teacher distillation through `rl/tb5_sovereign.py` without touching the sealed `campaign/haus_dragon/` campaign:
+
+- **Phase-separated GPU lifecycle (`tb5_sovereign_session`):** Reuses an already-live `:1340` cluster or automatically runs `sanctum hive tb5 up --engine omlx` for the judging/distillation phase and `sanctum hive tb5 down` immediately after so the 128 GB MacBook Pro GPU is 100% free for LoRA training and Yoda wakes cleanly.
+- **GLM-5.3 thinking safety:** Direct judging (`--judge-mode direct`) uses `/v1/completions` with `<|assistant|><think></think>` prefill (~21 tok/s, zero wasted CoT); semantic pairwise & teacher distillation (`--judge-mode reasoning`) send `reasoning_effort="low"` with a `max_tokens >= 1024` floor so verdicts never truncate mid-thought.
+
+```bash
+# RAFT Phase 2 judged by 320B GLM-5.3 (auto tb5 up -> judge -> tb5 down)
+python3 rl/raft.py --prompts prompts.jsonl --out voice_raft.jsonl --judge-backend tb5-sovereign
+
+# Standalone voice rubric & blind pairwise semantic regrade on TB5 320B
+python3 rl/voice_judge.py --in responses.jsonl --out scored.jsonl --sovereign --manage-tb5
+python3 rl/pairwise_judge.py --a base.json --b adapter.json --out pairwise.jsonl --sovereign --manage-tb5
+
+# Offline Dragon-3 teacher distillation (filtered by mech + fabrication + claimed-action gates)
+python3 rl/distill_dragon3.py --prompts seeds.jsonl --out dragon3_sft.jsonl --resume
+```
+
 ## Operator commands (Apple-simple)
 
 ```bash
