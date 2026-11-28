@@ -42,6 +42,16 @@ export default defineConfig({
 					},
 				},
 				{
+					// Lets feed readers find the field notes from any page.
+					tag: 'link',
+					attrs: {
+						rel: 'alternate',
+						type: 'application/rss+xml',
+						title: 'Le Sanctum — Field Notes',
+						href: '/rss.xml',
+					},
+				},
+				{
 					tag: 'meta',
 					attrs: {
 						property: 'og:image',
