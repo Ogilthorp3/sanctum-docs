@@ -123,8 +123,10 @@ report_install_step "bootstrap_started"
 step "Homebrew"
 
 BREW_BIN=""
+BREW_WAS_ON_PATH=0
 if command -v brew >/dev/null 2>&1; then
     BREW_BIN="$(command -v brew)"
+    BREW_WAS_ON_PATH=1
 elif [ -x /opt/homebrew/bin/brew ]; then
     BREW_BIN="/opt/homebrew/bin/brew"
 elif [ -x /usr/local/bin/brew ]; then
@@ -142,16 +144,53 @@ else
     detail "Homebrew is the macOS package manager. It installs into /opt/homebrew/"
     detail "and is what we use to ship sanctum-cli + its dependencies."
     printf "\n"
-    BREW_INSTALL_SCRIPT="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 180 https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    /bin/bash -c "$BREW_INSTALL_SCRIPT"
+    if ! BREW_INSTALL_SCRIPT="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 180 https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+        report_install_step "cli_failed"
+        fail "Could not download the Homebrew installer."
+        detail "Check your internet connection and retry, or tell us: https://github.com/Ogilthorp3/sanctum-cli/issues/new?template=beta_feedback.yml"
+        exit 1
+    fi
+    # When piped via `curl ... | bash`, stdin is not a TTY; Homebrew's installer
+    # flips into NONINTERACTIVE=1 and aborts on `sudo -n`. Reattach /dev/tty so
+    # sudo can prompt cleanly on a brand-new Mac.
+    BREW_INSTALL_OK=0
+    if [ -t 0 ]; then
+        /bin/bash -c "$BREW_INSTALL_SCRIPT" && BREW_INSTALL_OK=1 || true
+    elif (: < /dev/tty) 2>/dev/null; then
+        /bin/bash -c "$BREW_INSTALL_SCRIPT" < /dev/tty && BREW_INSTALL_OK=1 || true
+    elif sudo -n true 2>/dev/null; then
+        NONINTERACTIVE=1 /bin/bash -c "$BREW_INSTALL_SCRIPT" && BREW_INSTALL_OK=1 || true
+    else
+        report_install_step "cli_failed"
+        fail "Homebrew needs an interactive Terminal to ask for your macOS password."
+        detail "Run the 2-step install in Terminal instead:"
+        detail "  curl -fsSLO https://sanctum.run/install.sh && bash install.sh"
+        detail "Feedback: https://github.com/Ogilthorp3/sanctum-cli/issues/new?template=beta_feedback.yml"
+        exit 1
+    fi
+    if [ "$BREW_INSTALL_OK" -ne 1 ]; then
+        report_install_step "cli_failed"
+        fail "Homebrew installation failed."
+        detail "Please share the error above: https://github.com/Ogilthorp3/sanctum-cli/issues/new?template=beta_feedback.yml"
+        exit 1
+    fi
     if [ -x /opt/homebrew/bin/brew ]; then
+        BREW_BIN="/opt/homebrew/bin/brew"
         eval "$(/opt/homebrew/bin/brew shellenv)"
     elif [ -x /usr/local/bin/brew ]; then
+        BREW_BIN="/usr/local/bin/brew"
         eval "$(/usr/local/bin/brew shellenv)"
     else
         fail "Homebrew installation finished but brew binary was not found."
         report_install_step "cli_failed"
         exit 1
+    fi
+    # Persist brew PATH in ~/.zprofile so non-login/subsequent shells find `sanctum`.
+    if [ "$BREW_BIN" = "/opt/homebrew/bin/brew" ]; then
+        ZPROFILE="$HOME/.zprofile"
+        if ! grep -Fq '/opt/homebrew/bin/brew shellenv' "$ZPROFILE" 2>/dev/null; then
+            printf '\n# Added by Sanctum installer (Homebrew)\neval "$(/opt/homebrew/bin/brew shellenv)"\n' >> "$ZPROFILE" 2>/dev/null || true
+        fi
     fi
     ok "Homebrew installed"
     report_install_step "brew_ready"
@@ -196,7 +235,8 @@ else
     printf "\n"
     if ! brew install ogilthorp3/sanctum/sanctum-cli; then
         report_install_step "cli_failed"
-        fail "Homebrew install of sanctum-cli failed. Please share the error at https://github.com/Ogilthorp3/sanctum-cli/issues"
+        fail "Homebrew install of sanctum-cli failed."
+        detail "Share what broke: https://github.com/Ogilthorp3/sanctum-cli/issues/new?template=beta_feedback.yml"
         exit 1
     fi
     INSTALLED_VERSION="$(sanctum --version 2>/dev/null || echo '')"
@@ -281,8 +321,19 @@ EOF
     fi
     ok "Verified Apple Developer ID Installer signature (HX7739G8FX)"
 
-    say "Opening the Apple Installer — accept the prompts."
-    open -W "$PKG_PATH" || true
+    say "Installing Node.js Foundation .pkg into /usr/local/bin/node…"
+    PKG_INSTALLED=0
+    if [ -t 0 ]; then
+        sudo installer -pkg "$PKG_PATH" -target / && PKG_INSTALLED=1 || true
+    elif (: < /dev/tty) 2>/dev/null; then
+        sudo installer -pkg "$PKG_PATH" -target / < /dev/tty && PKG_INSTALLED=1 || true
+    elif sudo -n true 2>/dev/null; then
+        sudo -n installer -pkg "$PKG_PATH" -target / && PKG_INSTALLED=1 || true
+    fi
+    if [ "$PKG_INSTALLED" -ne 1 ] && [ ! -f /usr/local/bin/node ]; then
+        say "Opening the Apple GUI Installer — accept the prompts."
+        open -W "$PKG_PATH" || true
+    fi
     cleanup
     if [ -f /usr/local/bin/node ]; then
         if verify_node_codesign /usr/local/bin/node; then
@@ -377,6 +428,11 @@ DONE
 printf '%s\n' "$RESET"
 
 say "You're ready. When you have a moment, run:"
+if [ "${BREW_WAS_ON_PATH:-1}" -eq 0 ] && [ -x /opt/homebrew/bin/brew ]; then
+    printf "\n"
+    warn "First-time Homebrew install: load PATH in this Terminal tab (or open a new tab):"
+    detail "  ${BOLD}eval \"\$(/opt/homebrew/bin/brew shellenv)\"${RESET}"
+fi
 printf "\n"
 detail "  ${BOLD}sanctum haus install${RESET}               ${DIM}— full Rust engine (32 signed sanctum-rs binaries + Dragon)${RESET}"
 detail "  ${BOLD}sanctum haus seats${RESET}                 ${DIM}— wire \$0 flat-rate Claude / Grok / Gemini sub proxies${RESET}"
