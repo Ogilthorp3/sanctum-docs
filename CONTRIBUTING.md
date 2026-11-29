@@ -4,7 +4,7 @@ You want to write documentation for a haus automation platform that takes itself
 
 ## Voice & Tone
 
-Sanctum docs are technically precise and shamelessly self-aware — **Deadpool meets Tommy**, not stiff corporate deadpan. Break the fourth wall when the premise earns it (a Jedi Council, a Godfather consigliere, and a dead Abyssinian cat's cron job running on a $600 aluminum puck in a Québec closet). The humor comes from calling out the gap between enterprise infrastructure and domestic life out loud — never from generic SaaS banter or forced slang (`hella`, `lowkey`, `no cap`).
+Sanctum docs are technically precise and shamelessly self-aware — **Deadpool meets Tommy**, not stiff corporate deadpan. Break the fourth wall when the premise earns it (a Jedi Council, a Godfather consigliere, and a dead Abyssinian cat's cron job running on an aluminum puck in a Québec closet). The humor comes from calling out the gap between enterprise infrastructure and domestic life out loud — never from generic SaaS banter or forced slang (`hella`, `lowkey`, `no cap`).
 
 **The two north stars:** [`agents/tommy.mdx`](./src/content/docs/agents/tommy.mdx) for merciless timing and real heart, and the Deadpool aside in [`agents/yoda.mdx`](./src/content/docs/agents/yoda.mdx) for fourth-wall multi-franchise self-awareness.
 
@@ -12,7 +12,7 @@ Sanctum docs are technically precise and shamelessly self-aware — **Deadpool m
 
 > "The watchdog checks every service every ten minutes, attempts to fix what's broken, and tells you about whatever it couldn't fix."
 
-> "It is also, let's be honest, a $1,600 space heater that happens to control the other space heaters."
+> "It is also, let's be honest, a very expensive space heater that happens to control the other space heaters."
 
 The last sentence of a section often lands a sharp punchline. Don't force it — if a section doesn't earn a jab, end on the technical fact and move on.
 
@@ -112,6 +112,26 @@ Three component variants:
 If you find yourself typing the words "Yoda on Opus" or "Windu on Gemini" in any new MDX page, stop, import the component, and embed it instead. The doctrine page is `/architecture/agents/`; everything else links there.
 
 (Born 2026-05-18 after the operator pointed out that the Jedi-model mapping was duplicated across 15 pages and could not be updated by changing one file. The component is the fix.)
+
+## The Facts Sheet
+
+**Never type a fact that another page also states.** The hub's price, its
+configuration, the install floor and the corpus counts live in
+`src/data/facts.yaml`, and pages read them:
+
+```mdx
+import Fact from '../../../components/Fact.astro';
+
+The hub cost <Fact name="hub.price" /> in <Fact name="hub.bought" />.
+```
+
+- **Raw inputs go in the sheet.** Anything computed from them (a formatted price, an amortization) or counted from the repo (pages, field notes, illustrations) is a formula in `src/lib/facts.mjs`, next to the value it depends on. Mundi's sample report is one: `src/lib/cost-report.mjs` adds it up, nobody types it.
+- **`pnpm facts`** prints every name with its current value. A name that does not exist fails the build, so a typo cannot ship a blank.
+- **Inside a code block** a component cannot render. Build the text with `fact()` and hand it to `<Code code={...} />`, the way `agents/mundi.mdx` does.
+- **Dated field notes are the exception.** A field note records what was true that day and keeps its literal numbers. Living pages (getting-started, architecture, guides, agents) read the sheet.
+- **Models and Jedi seats** are not on this sheet. They have their own: the roster above.
+
+(Born 2026-11-29 after the hub turned out to be priced at `$600` on five pages and `$1,600` on two, and to have cost neither.)
 
 ## The No-Leak Rule
 
@@ -400,6 +420,8 @@ If you add a new wrapper class for prose content, justify it. If you find a wrap
 ## Technical Accuracy — Current Architecture
 
 Keep these facts current across all docs. If any page contradicts these, it's stale and needs updating:
+
+**Hub hardware:** The hub's chip, memory, storage, price and the install floor are on the facts sheet (`src/data/facts.yaml`, see [The Facts Sheet](#the-facts-sheet)). Read them from there, never from memory, and never price the hub as an entry-level Mini. A joke about the box can be about its size, its heat or its attitude; a dollar figure is `<Fact name="hub.price" />`.
 
 **VM Hypervisor:** QEMU headless (not UTM — UTM was removed). The LaunchAgent is still named `com.sanctum.utm-autostart` (identifier preserved for compatibility).
 
