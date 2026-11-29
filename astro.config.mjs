@@ -124,6 +124,7 @@ export default defineConfig({
 						{ label: "C'est quoi, Le Sanctum?", slug: 'qc/cest-quoi-sanctum' },
 						{ label: 'Une journée dans la cabane', slug: 'qc/une-journee-dans-la-cabane' },
 						{ label: 'Le Conseil Jedi', slug: 'qc/le-conseil' },
+						{ label: 'La Constitution du Sanctum', slug: 'qc/constitution' },
 						{ label: 'Tommy — Esprit Gardien', slug: 'qc' },
 						{ label: 'Démarrage rapide (30 min)', slug: 'qc/demarrage-rapide' },
 						{ label: "L'Architecture en 5 minutes", slug: 'qc/architecture' },
@@ -303,6 +304,7 @@ export default defineConfig({
 							label: '5. The Living Organism',
 							collapsed: true,
 							items: [
+								{ label: 'The Sanctum Constitution', slug: 'architecture/constitution' },
 								{ label: '(Neuro)diversity is Paramount', slug: 'architecture/neurodiversity-doctrine' },
 								{ label: 'The World Model', slug: 'architecture/world-model' },
 								{ label: 'The Endocrine System', slug: 'architecture/endocrine-system' },
