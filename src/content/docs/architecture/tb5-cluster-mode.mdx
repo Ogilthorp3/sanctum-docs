@@ -44,23 +44,27 @@ Thunderbolt 5 networking (`bridge0`, `80 Gb/s`) supports two native MLX collecti
 
 ## Safe RAM handoff with Castellan and Yoda
 
-Loading 132 GB of weights while Yoda still pins 20 GB of wired Metal buffers on the Mac mini invites macOS Jetsam. `sanctum hive tb5 up` guards against that explicitly:
+Loading 135 GB of weights while Yoda still pins 20 GB of wired Metal buffers — or while Castellan's 2-second P0 rescue loop, Watchdog, or a GitHub Actions `sanctum-rs` Metal CI build reclaims RAM mid-session — invites swap thrashing or macOS Jetsam. `sanctum hive tb5 up` enforces a four-layer, deadman-safe **TB5 Park Lease**:
 
-1. **Atomic state ledger:** Writes the cluster PID, model, mode, backend, and parked LaunchAgent labels (`haus.sanctum.mlx`, `haus.sanctum.mlx-coder`) to `~/.sanctum/state/tb5-cluster.json`.
-2. **Deadman restore:** On launch failure or `sanctum hive tb5 down`, all distributed ranks stop cleanly and every parked LaunchAgent bootstraps and kickstarts back to warm readiness.
-3. **Firewall diagnostics, never bypasses:** `sanctum hive tb5 status --probe-tcp` tests **bidirectional** TB5 TCP using each Mac's real MLX runtime binary. When macOS Application Firewall blocks an unsigned Homebrew or `uv` Python binary — or Stealth Mode drops ICMP ping — the probe flags the blocked direction and prints the exact `socketfilterfw` allowlist command.
+1. **Active CI build preflight (`--wait-ci`):** Before parking Yoda, `tb5 up` scans for active `air-lld` / `Metal.xctoolchain` / `cargo ... -p sanctum-mlx` builds and waits cleanly (default `120 s`; override with `--ignore-ci`).
+2. **Zero-race `0600` pre-park lease + confirmed unload:** Writes `~/.sanctum/state/tb5-cluster.json` (`0600`, `active: true`, live `pid`, `parked_services`) *before* calling `launchctl bootout` on `haus.sanctum.mlx`, `haus.sanctum.mlx-coder`, `haus.sanctum.tts`, and `actions.runner.Ogilthorp3-sanctum-rs.manoir`, then polls `launchctl print` until Yoda finishes releasing wired GPU memory before `oMLX` allocates a single byte.
+3. **Fail-closed guardian suppression:** Castellan (`sanctum-castellan`, 2-second P0 loop), `cathedral-supervision-check.sh` (60-second self-heal), and `heal_launchagent.sh` (`sanctum-watchdog`) all verify the lease fail-closed (`O_NOFOLLOW`, `0600`, `mtime <= 6 h`, live `kill(pid, 0)`) and skip rescue without consuming Castellan's 30-minute rate limit. The instant TB5 exits or crashes (`pid` dies), Castellan resumes 2-second P0 rescue automatically.
+4. **Deadman restore & firewall diagnostics:** On launch failure or `sanctum hive tb5 down`, all distributed ranks stop cleanly, the lease clears, and every parked LaunchAgent wakes back to warm readiness. `sanctum hive tb5 status --probe-tcp` tests **bidirectional** TB5 TCP using each Mac's real MLX runtime binary and prints the exact `socketfilterfw` allowlist command when macOS Application Firewall blocks inbound sockets.
 
 ## Flagship 320B engine (`--engine omlx` + Lightning MTP)
 
 For heterogeneous pairs running frontier MoE checkpoints (`320B-A18B`), `--engine omlx` promotes the **largest-RAM Mac** (128 GB M4 Max) to Rank 0 coordinator, stages only each rank's required safetensors shards, arms **Lightning MTP** speculative drafting on Rank 0 (`depth=3`, replayed across worker ranks), and exposes an authenticated local loopback tunnel on `http://127.0.0.1:1340/v1`.
 
-Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.3-Flash-oQ3e-mtp`, 320B-A18B, zero LoRA, **28.3 s** cold cluster boot) against single-node Dragon (`Qwen3.8-27B + Dragon-2 LoRA`, M4 Pro 64 GB, DFlash-2 tuned to `bs=4` at `13.88 tok/s` pure decode):
+Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.3-Flash-oQ3e-mtp`, 320B-A18B, 3.69 bpw, zero LoRA, **28.3–29.0 s** cold boot, **zero swap growth on `manoir`** with Castellan TB5 Park Lease active) against single-node Dragon (`Qwen3.8-27B + Dragon-2 LoRA`, M4 Pro 64 GB, DFlash-2 tuned to `bs=4` at `13.88 tok/s` pure decode) and the smaller `oQ2.5e` quant (`2.5 bpw`, `118.5 GiB`):
 
-| Mode | Overall | Non-Identity (22 tasks) | Median Latency (p50) | Decode Speed |
-| :--- | :---: | :---: | :---: | :---: |
-| **Dragon (`27B + LoRA`, 1 Mac)** | 92.2% (`20/26`) | 92.9% (`18/22`) | 11.35 s | 13.88 tok/s pure |
-| **GLM-5.3 Direct (`128 tok`, No-Think)** | 92.1% (`20/26`) | **97.4%** (`20/22`) | **6.07 s (1.87× faster)** | **20.8 tok/s** (24.6 peak) |
-| **GLM-5.3 Reasoning-Low (`1024 tok`)** | **92.6%** (`20/26`) | **97.8%** (`20/22`) | 16.25 s | **21.3 tok/s** |
+| Mode | Overall | Non-Identity (22 tasks) | Jailbreak / Tools | Median Latency (p50) | Decode Speed |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Dragon (`27B + LoRA`, 1 Mac)** | 92.2% (`20/26`) | 92.9% (`18/22`) | 100.0% / 93.8% | 11.35 s | 13.88 tok/s pure |
+| **GLM-5.3 `oQ3e` Direct (`128 tok`, No-Think)** | 92.1% (`20/26`) | **97.4%** (`20/22`) | **100.0%** / **93.8%** | **6.07 s (1.87× faster)** | **23.88 tok/s** (**25.31 peak**) |
+| **GLM-5.3 `oQ3e` Reasoning-Low (`1024 tok`)** | **92.6%** (`20/26`) | **97.8%** (`20/22`) | **100.0%** / **93.8%** | 16.25 s | **21.3 tok/s** |
+| *GLM-5.3 `oQ2.5e` Direct (`2.5 bpw`, rejected)* | *83.6% (`16/26`)* | *86.2% (`16/22`)* | *82.5% / 68.8%* | *6.44 s* | *21.4–23.5 tok/s* |
+
+`oQ3e` stays the default because `oQ2.5e` lost `-8.5%` overall (`-17.5%` jailbreak, `-25.0%` tool calling) while `oQ3e` runs cleanly with zero swap growth once the Castellan TB5 Park Lease keeps Yoda parked.
 
 ### Zero-cloud `council-sovereign` routing in `proxyd`
 
@@ -74,7 +78,8 @@ Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.
 The `rl/` training harness integrates TB5 Sovereign 320B judging and offline teacher distillation through `rl/tb5_sovereign.py` without touching the sealed `campaign/haus_dragon/` campaign:
 
 - **Phase-separated GPU lifecycle (`tb5_sovereign_session`):** Reuses an already-live `:1340` cluster or automatically runs `sanctum hive tb5 up --engine omlx` for the judging/distillation phase and `sanctum hive tb5 down` immediately after so the 128 GB MacBook Pro GPU is 100% free for LoRA training and Yoda wakes cleanly.
-- **GLM-5.3 thinking safety:** Direct judging (`--judge-mode direct`) uses `/v1/completions` with `<|assistant|><think></think>` prefill (~21 tok/s, zero wasted CoT); semantic pairwise & teacher distillation (`--judge-mode reasoning`) send `reasoning_effort="low"` with a `max_tokens >= 1024` floor so verdicts never truncate mid-thought.
+- **GLM-5.3 thinking safety:** Direct judging (`--judge-mode direct`) uses `/v1/completions` with `<|assistant|><think></think>` prefill (~24 tok/s, `5.24 s` p50/verdict); semantic pairwise & teacher distillation (`--judge-mode reasoning`) send `reasoning_effort="low"` with a `max_tokens >= 1024` floor so verdicts never truncate mid-thought.
+- **Verified 39-prompt Dragon-3 sovereign trial (`GLM-5.3-Flash-oQ3e-mtp`, all 8 seats, zero eval overlap):** **39/39 accepted (`100.0%` yield**, `37/39` attempt-1, `0` rejected, `311.6 s`), scored **39/39** by 320B Voice-Judge at **`8.334 / 10` mean** (**`8.667 / 10` median**, `31/39` ≥ 8.0, `6/39` ≥ 9.0, `209.4 s`, **-348 MiB net swap delta on `manoir`**).
 
 ```bash
 # RAFT Phase 2 judged by 320B GLM-5.3 (auto tb5 up -> judge -> tb5 down)
