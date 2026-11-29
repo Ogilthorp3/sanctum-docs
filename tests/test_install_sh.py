@@ -37,6 +37,7 @@ def test_install_sh_syntax_and_sha256_sidecars() -> None:
 
 def test_install_sh_rewires_tty_for_homebrew_and_node_pkg() -> None:
     src = INSTALL_SH.read_text(encoding="utf-8")
+    assert "export HOMEBREW_NO_ASK=1" in src
     assert '/bin/bash -c "$BREW_INSTALL_SCRIPT" < /dev/tty' in src
     assert 'sudo installer -pkg "$PKG_PATH" -target / < /dev/tty' in src
     assert 'eval "$(/opt/homebrew/bin/brew shellenv)"' in src

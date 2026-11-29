@@ -122,6 +122,10 @@ report_install_step "bootstrap_started"
 # ── Homebrew ─────────────────────────────────────────────────────────────
 step "Homebrew"
 
+# Homebrew 7.x enables interactive Ask Mode by default on `brew install` /
+# `brew upgrade`, which stalls piped `curl | bash` runs.
+export HOMEBREW_NO_ASK=1
+
 BREW_BIN=""
 BREW_WAS_ON_PATH=0
 if command -v brew >/dev/null 2>&1; then
