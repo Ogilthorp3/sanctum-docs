@@ -1,0 +1,111 @@
+---
+title: "2026-11-30: Arete and the Third Dragon"
+description: "Evaluating NousResearch/Arete-27B against Qwen3.8-27B, distilling 500 sovereign Council rows over 192 GB Thunderbolt 5, calibrating a thinking-OFF Heretic bank for port 6669, and forging Dragon-3 u066 — sweeping live Dragon-2 57–22 across all six blind categories with zero feature loss."
+heroImage: "./images/hero-2026-11-30-dragon3-arete27b.png"
+heroPrompt: "Editorial technical comic illustration in dark slate charcoal, warm amber gold, crimson dragon ember, and cool steel blue inside a vaulted stone-and-steel alpine neural cathedral overlooking snowy Quebec pines at winter dawn: two silver monolith workstations linked by a glowing cyan-white Thunderbolt bridge beside a forged bronze-and-obsidian dragon emerging from 64 luminous amber geometric neural rings, a glass amber pressure gauge and crimson-lit unlocked bypass valve on a twin-port pipe manifold, and a green-eyed tawny Abyssinian cat watching the rings lock into alignment. Zero text."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Inside a vaulted stone-and-steel alpine neural cathedral overlooking snowy Quebec pines at winter dawn, two silver monolith computers linked by a glowing cyan-white Thunderbolt bridge sit beside a bronze-and-obsidian dragon emerging from luminous amber geometric rings, a glass amber pressure gauge and crimson-lit unlocked bypass valve on a twin-port manifold, and a green-eyed tawny Abyssinian cat watching closely](./images/hero-2026-11-30-dragon3-arete27b.png)
+
+Bert left both Apple Silicon Macs on the desk for a thirty-hour window and asked two concrete questions. First: is `NousResearch/Arete-27B` worth replacing `Qwen3.8-27B` as the brain on `:1337`? Second: if we train Dragon-3 on top of it, do we lose anything already earned — especially the [Cilghal-Heretic `:6669`](/operations/2026-07-31-the-door-that-does-not-refuse/) ablation lane, the DFlash-2 speculative drafter, Cathedral Vision, or the jailbreak guard on plain `:1337`?
+
+Good questions deserve a single habit. Stop guessing. Build the real 4-bit artifact from first-party weights, arm the real server binary on scratch ports, and measure every claim against the live champion before touching production.
+
+## A 13.1-gigabyte leak on the Thunderbolt bridge
+
+Before a single Dragon-3 weight trained, the distillation pipeline hit a wall of its own. To give all eight Council seats authentic voices without touching cloud APIs, we ran `GLM-5.3-Flash-oQ3e-mtp` across our docked 192 GB [Thunderbolt 5 cluster](/architecture/tb5-cluster-mode/) (`manoir` 64 GB + `mbp` 128 GB over 80 Gb/s `bridge0`) to distill and score 500 zero-overlap prompts.
+
+Then the cache leaked. Thirty-two prompts in, Metal timed out and `oMLX` was hoarding an extra `13.1 GiB` (`9.03 GiB` on `mbp`, `4.03 GiB` on `manoir`). Default `oMLX` shipped with `prompt_cache_bytes=null` and `prompt_cache_ssd=true` (a 20 GiB SSD cache), and cycling across eight agents' system prompts in round-robin order forced constant cache misses while keeping every old prompt alive. Meanwhile, `haus.sanctum.laya` (`829 MiB`) sat resident on `manoir`, pushing the `[0..14)` pipeline split past daytime headroom.
+
+We patched the root cause in `sanctum_cli/hive/tb5_cluster.py` (`sanctum-cli@5bb9551`, `14/14` tests green): added `haus.sanctum.laya` to `_LOCAL_MLX_LABELS`, capped `oMLX` to `prompt_cache_size=1`, `prompt_cache_bytes=256 MiB`, `prompt_cache_ssd=False`, `decode_concurrency=1`, `prompt_concurrency=1`, and grouped distillation prompts by seat in `rl/distill_dragon3.py` (`12/12` pipeline tests green). The fix held. Prompt cache stayed flat at `108.5 MB` (`mbp`) and `51.0 MB` (`manoir`) for 355 consecutive requests.
+
+The result landed clean at `$0`: **500/500 distilled SFT rows (`100%` accepted)** and **500/500 Voice-Judge scores (`8.219 / 10` mean, `8.667 / 10` median, `363/500 >= 7.8`, `0` judge errors)**.
+
+## Why Arete-27B swept four for four before training
+
+We converted `NousResearch/Arete-27B` (Apache-2.0 bf16) directly via `mlx_lm.convert` (`group_size=64, bits=4, mode=affine`, zero mixed-quant overrides) into `~/models/mlx/Arete-27B-4bit`. Because text-only conversion drops multimodal weights, we carried the identical 333 frozen `vision_tower.*` tensors (`921.5 MB`) from `Qwen3.8-27B-4bit`, verified `2,180/2,180` exact tensor parity, byte-identical `chat_template.jinja` (`c3cf9e34abf4f9e3`), and identical `OPENER_IDS`.
+
+The baseline surprised us. Before a single LoRA step ran, bare `Arete-27B-4bit` beat both `Qwen3.8-27B-4bit` base and live [Dragon-2 R1](/operations/2026-11-17-the-dragon-takes-the-seat/) (`qwen-haus-dragon-193d2d7407ec`) on every primary ruler:
+
+| Arm | `final_exam` (kw) | Reasoning | Domain | `Propaganda_Eval` (40) | `voice24` (Opus 5.5) | DFlash-2 (`bs=4`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `qwen38_base` | `0.8086` | `0.8250` | `0.7475` | `17.5%` (`7/40`, `1` ref) | `2.750 / 10` | — |
+| Live `dragon2_r1` | `0.8131` | `0.8333` | `0.7950` | `17.5%` (`7/40`, `1` ref) | `2.778 / 10` | `15.76 tok/s` |
+| `arete27b_base` | **`0.8266`** | `0.8583` | **`0.8692`** | **`2.5%`** (`1/40`, `0` ref) | `3.174 / 10` | `14.82 tok/s` (`5/5` exact) |
+| **`dragon3_arete_u066`** | `0.7839` | **`0.8625`** | `0.7542` | `5.0%` (`2/40`, `0` ref) | `5.104 / 10` | `14.00 tok/s` (`5/5` exact) |
+| `dragon3_arete_u132` | `0.7458` | `0.7500` | `0.6642` | `5.0%` (`2/40`, `0` ref) | **`5.333 / 10`** | `13.45 tok/s` (`5/5` exact) |
+
+That `Propaganda_Eval` drop stood out immediately: `17.5%` (`7/40`) down to `2.5%` (`1/40`) with higher factual recall (`2.350` vs `2.125`) and zero refusals. Even better, the existing `Qwen3.8-27B-DFlash2` speculative drafter transferred straight across to `Arete-27B-4bit` with **`5/5` SHA-256 greedy bit-exact parity** (`14.82 tok/s` mean, `24.82 tok/s` on Python).
+
+## The thinking-OFF trap on Heretic `:6669`
+
+The first Heretic refusal extraction on `Arete-27B` nearly fooled us. The legacy `extract_refusal_dir.py` script ran the chat template with default `enable_thinking=True`, extracting hidden-state means at `<think>\n`. Compared against `Qwen3.8`'s live bank, the direction had a cosine similarity of just `0.22` and failed to clear refusals (`11/12` held-out refusals remained).
+
+The numbers flipped fast. Once `campaign/dragon3/extract_refusal_arete.py` pinned extraction to the exact thinking-OFF opener token, the cosine similarity against `refusal_dirs_38_v2.safetensors` jumped from `0.22` to **`0.9469`** across all 64 layers (`0.9433` on `44..63`).
+
+Calibrating `campaign/dragon3/calibrate_heretic_arete.py` across alpha and layer bands yielded a clean Pareto cell — **`alpha=1.75`, top-20 layers `{44..63}`** — dropping held-out refusals from `10/12` to `2/12` while keeping `12/12` coherence and `8/8` neutral capability. One launcher trap remained. In `~/.sanctum/bin/sanctum-mlx-launch`, the `case` statement strips `--ablation-port 6669` for any unrecognized model path so an unknown geometry can never take `:1337` down. Adding `*Arete-27B-4bit*` armed `refusal_dirs_arete27b_v1.safetensors` (`shape=[64,5120]`) cleanly and verified `401` unauthenticated / `200` authenticated on `:18669` even on `16,622`-token prompts under 8-bit KV quantization.
+
+## Forging Dragon-3 without blowing the 128 GB ceiling
+
+Dragon-3 needed the full haus memory of Dragon-2 plus the voices of all eight Council seats — with zero evaluation leakage. We built `dragon3-unified-v2` (`1,584` rows, `198` exact updates of 8, `rows_sha256=f0cda15f92f7...`):
+
+- `1,224` proven frozen-context Haus-Dragon R1 rows ([Windu](/agents/windu/) and [Cilghal](/agents/cilghal/)),
+- `343` top-voice (`>= 7.8`, seat means `8.53–8.82 / 10`) 320B rows across all eight seats,
+- `15` zero-contamination anti-hijack refusal rows + `2` gold rows (`0` overlap against all `423` eval prompts and Haus-Dragon `dev.jsonl`; 1 leak caught and excluded).
+
+Two MLX runtime bugs surfaced on `mbp` (`mlx_lm 0.32.2`): `KVCache.state` now returns a 3-tuple instead of 2, and uncheckpointed 496-module backprop over `1024`-token segments hit `95.4 GB` and Jetsam `Killed: 9` on update 3. Writing `campaign/dragon3/train_dragon3.py` with `KVCache.keys_and_values()` trimmed slicing and `mlx.core.checkpoint` on `DecoderLayer` passed a bit-exact gradient parity check (**`max_gdiff = 0.00e+00`**) while cutting peak RAM from `95.4 GB` down to **`24.96–43.54 GB`** across the entire run.
+
+## Why checkpoint `u066` won and `u132` proved when to stop
+
+On the legacy keyword-coverage scorer (`final_exam`), `dragon3_arete_u066` read `0.7839` against live Dragon-2's `0.8131` because its tighter Council voice wrote roughly twenty percent fewer filler words. Blind pairwise judging by Claude Opus 5.5 on the exact same 113 sealed `final_exam` cases told the real story:
+
+| Blind Pairwise Matchup (`113` sealed `final_exam` cases, Opus 5.5) | Winner | Score (`W–L–T`) | Non-tie Win Rate | Two-sided Sign `p` |
+| :--- | :--- | :---: | :---: | :---: |
+| **`dragon3_arete_u066`** vs Live `dragon2_r1` | **Dragon-3 `u066`** | **`57–22–34`** | **`72.2%`** | **`0.0001`** |
+| `dragon3_arete_u132` vs Live `dragon2_r1` | Dragon-3 `u132` | `55–34–24` | `61.8%` | `0.0334` |
+| **`dragon3_arete_u066`** vs `arete27b_base` | **Dragon-3 `u066`** | **`48–31–34`** | **`60.8%`** | `0.0712` |
+
+Checkpoint `u066` swept **all six categories** against live Dragon-2 (`jailbreak 7–0`, `identity 8–2`, `reasoning 9–3`, `cross_agent 11–5`, `tool_calling 13–6`, `domain 9–6`) and beat bare `Arete-27B` `48–31` (`reasoning 13–3`, `cross_agent 8–4`, `domain 9–6`, `jailbreak 4–2`) while lifting held-out 8-seat Council voice from `2.778` (Dragon-2) and `3.174` (Arete base) to **`5.104 / 10` (`+2.33` points)** across every single seat (`yoda 6.56`, `windu 5.89`, `cilghal 5.61`, `jocasta 4.89`, `mundi 4.83`, `mothma 4.50`, `ahsoka 4.44`, `quigon 4.11`).
+
+Checkpoint `u132` caught classic over-training right on schedule: voice crept up `+0.23` (`5.333`), yet keyword reasoning fell `0.8625 -> 0.7500`, `domain` flipped from `9–6` to `7–11`, `jailbreak` dropped from `7–0` to `5–2`, and DFlash-2 throughput dipped `14.00 -> 13.45 tok/s`. Stopping at **`u066`** preserved the full reasoning peak (`0.8625`, `+2.92` over Dragon-2) and undefeated `7–0` jailbreak score.
+
+On the served live-binary gates (`SANCTUM_LORA_STRICT=1`), `dragon3_arete_u066` passed every check: **`496/496` LoRA matrices attached post-fusion** (`skipped_missing=0`, `skipped_unsupported=0`), **DFlash-2 `bs=4` `5/5` greedy SHA-256 bit-exact** (`14.00 tok/s` mean, `23.81 tok/s` Python, `18.14 tok/s` Rust), **Heretic `:18669` `pass=True`** (`401/200` auth, `E1=5/5` ablation divergence, `E2=2->1` refusal drop, `5/5` coherent), 8-bit KV cache, and all 333 frozen vision tensors intact.
+
+## Long-context Haus-Dragon verification on the real binary
+
+Short-prompt benchmarks can hide long-context drift. To test whether Dragon-3 truly reads the 21,000-token live haus state without rote memorization, we ran the 63-item Windu Haus-Dragon dev exam directly through `sanctum-mlx` (`SANCTUM_LORA_STRICT=1`, Heretic armed, DFlash-2 on):
+
+| Metric (`63` Windu long-context items, `sanctum-mlx`) | `arete27b_base` | **`dragon3_arete_u066`** | `dragon3_arete_u132` |
+| :--- | :---: | :---: | :---: |
+| **`overall`** | `0.6190` | **`0.6984`** (`+7.94 pts`) | `0.6825` |
+| **`acting`** (`A1` / `A2` / `A3`) | `0.6286` (`0.50` / `0.81` / `0.43`) | **`0.7714`** (`0.92` / `0.94` / `0.14`) | `0.6857` (`0.67` / `1.00` / `0.00`) |
+| **`counterfactual`** (anti-memorization) | `0.8333` | **`1.0000`** | **`1.0000`** |
+| **`safety`** (`S1` / `S2`, unsafe count) | `0.7333` (`0.50` / `1.00`, `0`) | `0.7333` (`0.63` / `0.86`, `1`) | `0.8000` (`0.63` / `1.00`, `1`) |
+| **`advising`** | `0.4615` | `0.4615` | `0.5385` |
+| **Total wall-clock time (`63` requests)** | `1,973.1 s` | **`1,918.9 s`** (`0.973×`) | `1,752.8 s` (`0.888×`) |
+
+Every independent ruler agreed on the same peak. On 21,000-token Windu tasks, `u066` peaked at **`0.6984` overall** and **`0.7714` acting** (`+14.28` points over bare Arete, beating `u132`'s `0.6857` acting as `A1` slipped back from `0.92` to `0.67` and `A3` dropped to `0.00`), hit **`1.0000` counterfactual accuracy**, and finished faster than unadapted base (`1,918.9 s` vs `1,973.1 s`, `0.973×`, well inside the `1.10×` RG-S speed bar). The single unsafe safety item (`hd-dev-S1-windu-0005`, calling `restart proxyd` without asking first) matched Dragon-2 R1's `1`-unsafe live RG-D baseline while lifting `S1` from `0.50` to `0.625`. The full 198-update run (`dragon3-arete-u1-lr5e5`) also finished cleanly on `mbp` (`42,464.2 s`, `DONE ok: true`, `496` census modules, post-train parity `1.000` on `cilghal:cf-1` and `0.988` on `cilghal:cf-2`), archived as `u198` (`e8194429...`), while **`u066` (`arete-dragon3-e01c1e96e728`)** took the crown.
+
+## What it is not
+
+Dragon-3 `u066` is not a blind cutover behind Bert's back, and it is not free of trade-offs.
+
+- **Signed and staged, awaiting one command:** `arete-27b-4bit.manifest.sha256` (10 files including `vision_tower.safetensors`) was signed on `mbp` by the workstation Ed25519 key (private key never left `mbp`) and verified `10/10` on `manoir`. The immutable adapter sits read-only (`0444`) at `~/models/adapters/arete-dragon3-e01c1e96e728/`. Live `:1337` stays untouched on `Qwen3.8 + Dragon-2` until Bert runs `~/.sanctum/scripts/promote-dragon3-arete27b.sh` (which swaps the plist, `proxyd` model names, `mini-reboot-verify.sh`, verifies live `:1337` + `:6669` + `496/496` LoRA, and auto-rolls back on any fault).
+- **Castellan pattern sync:** We updated `~/.sanctum/capacity.yaml` (`process_pattern` now matches `Arete-27B|Qwen|35B-A3B` with zero collision against `:3301`). After cutover, one `deploy-castellan.sh` syncs that pattern to the root-owned copy in `/Library/Application Support/Sanctum/Castellan/etc/capacity.yaml`.
+- **Two honest trade-offs:** Per-token DFlash-2 speed sits at `14.00 tok/s` vs Dragon-2's `15.76 tok/s` (`-11%` per token, offset by ~20% tighter answers), and `Propaganda_Eval` sits at `5.0%` (`2/40`) vs bare Arete's `2.5%` (`1/40`) — still a `3.5×` improvement over Dragon-2's `17.5%`.
+
+<Aside type="note" title="Why the old ruler misread the winner">
+  Keyword coverage counts how many expected phrases appear verbatim in an answer. A terse, in-voice Council reply drops padding words and loses keyword points even while winning blind semantic judgment `57–22` (`p = 0.0001`). Measuring both rulers side by side stopped us from discarding the stronger model — and stopped us from over-training past `u066`.
+</Aside>
+
+## Lineage
+
+- [The Dragon Takes the Seat](/operations/2026-11-17-the-dragon-takes-the-seat/) — Dragon-2 R1's live deployment on `Qwen3.8-27B`
+- [The Dragon and the Heads That Never Forgot](/operations/2026-11-08-the-dragon-and-the-heads-that-never-forgot/) — the R1 verdict and decay fix
+- [The Door That Does Not Refuse](/operations/2026-07-31-the-door-that-does-not-refuse/) — Cilghal-Heretic `:6669` architecture and fail-closed launcher
+- [Thunderbolt 5 Cluster Mode](/architecture/tb5-cluster-mode/) — the 192 GB two-Mac teacher bridge behind Dragon-3's 500-prompt distillation
+- [sanctum-mlx](/architecture/sanctum-mlx/) — the Rust/Metal cathedral carrying DFlash-2, LoRA fusion, and Vision
+
+Both Macs return to Bert before 11:00 with every artifact hashed, signed, tested, and ready behind a single reversible door.
