@@ -42,6 +42,10 @@ def test_install_sh_rewires_tty_for_homebrew_and_node_pkg() -> None:
     assert 'sudo installer -pkg "$PKG_PATH" -target / < /dev/tty' in src
     assert 'eval "$(/opt/homebrew/bin/brew shellenv)"' in src
     assert "beta_feedback.yml" in src
+    assert "sysctl -n hw.memsize" in src
+    assert "needs a dedicated Signal number)? %s[y/N]" in src
+    assert "encrypted Cloudflare R2 backups (%ssanctum onboard --recipe family%s)? %s[y/N]" in src
+    assert "exec sanctum ui < /dev/tty" in src
 
 
 def test_install_sh_piped_headless_without_sudo_fails_with_clear_fallback(
@@ -123,6 +127,7 @@ def test_install_sh_piped_in_real_pty_installs_brew_node_and_joins_hive(
 
     _stub(stub_bin / "uname", 'if [ "$1" = "-s" ]; then echo Darwin; else echo arm64; fi')
     _stub(stub_bin / "sw_vers", "echo 26.1")
+    _stub(stub_bin / "sysctl", "echo 34359738368")
     _stub(stub_bin / "xcode-select", "echo /Library/Developer/CommandLineTools")
     _stub(
         stub_bin / "pkgutil",
@@ -234,7 +239,8 @@ esac""",
     assert proc.stdin is not None
     proc.stdin.write(iso.encode("utf-8"))
     proc.stdin.close()
-    os.write(master_fd, b"y\nn\nn\nn\n")
+    # 1/4 Hive=y, 2/4 Haus=n, 3/4 Yoda=<Enter>(default N), 4/4 Onboard=<Enter>(default N), ★ UI=<Enter>(default Y)
+    os.write(master_fd, b"y\nn\n\n\n\n")
 
     output = bytearray()
     deadline = time.monotonic() + 20
@@ -254,11 +260,16 @@ esac""",
     rc = proc.wait(timeout=5)
     trace_txt = trace.read_text(encoding="utf-8")
     zprofile_txt = (home / ".zprofile").read_text(encoding="utf-8")
+    rendered = output.decode("utf-8", errors="replace")
 
-    assert rc == 0, output.decode("utf-8", errors="replace")[-1000:]
+    assert rc == 0, rendered[-1000:]
     assert "HOMEBREW_INSTALLER_TTY=YES" in trace_txt
     assert "BREW_INSTALL no_ask=1 args=install ogilthorp3/sanctum/sanctum-cli" in trace_txt
     assert "SUDO tty=YES args=installer -pkg" in trace_txt
     assert "SANCTUM_CALLED tty=YES args=hive join" in trace_txt
+    assert "args=yoda setup" not in trace_txt
+    assert "args=onboard" not in trace_txt
+    assert "SANCTUM_CALLED tty=YES args=ui" in trace_txt
+    assert "~15 GB" in rendered
     assert "brew shellenv" in zprofile_txt
 

@@ -354,22 +354,54 @@ fi
 
 # ── Hand-off ─────────────────────────────────────────────────────────────
 report_install_step "bootstrap_completed" "$SANCTUM_VER_CLEAN"
-step "Full Rust Sanctum Engine, Yoda on Signal & Onboarding"
+step "Full Rust Sanctum Engine, Sovereign Seal & Local Dashboard"
 
-say "Bootstrap complete. Turn this Mac into a full Sanctum hub:"
-detail "  1. sanctum haus install   — 32 signed sanctum-rs Rust services (sanctum-mlx, proxyd,"
+HOST_MEM_BYTES="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+HOST_RAM_GB=0
+if [ "${HOST_MEM_BYTES:-0}" -gt 0 ] 2>/dev/null; then
+    HOST_RAM_GB="$(( HOST_MEM_BYTES / 1073741824 ))"
+fi
+if [ "$HOST_RAM_GB" -ge 60 ]; then
+    HAUS_DL_HINT="~20 GB · Dragon 27B + Coder 9B"
+elif [ "$HOST_RAM_GB" -ge 30 ]; then
+    HAUS_DL_HINT="~15 GB · Dragon 27B"
+elif [ "$HOST_RAM_GB" -gt 0 ]; then
+    HAUS_DL_HINT="~5.5 GB · Dragon 9B"
+else
+    HAUS_DL_HINT="~5.5–20 GB · RAM-matched"
+fi
+
+say "Bootstrap complete. Turn this Mac into a full sovereign Sanctum hub:"
+detail "  1. sanctum hive join      — Claim your zero-PII Sovereign Seal (Seed #1 / Founding Circle)"
+detail "  2. sanctum haus install   — 32 signed sanctum-rs Rust services (sanctum-mlx, proxyd,"
 detail "                              Presidio, Memory Vault, Castellan, Force Flow, Watchdog,"
 detail "                              Msg-Bus, Chitti, Thalamus, Triage, Pressure Valve, Chi),"
-detail "                              per-machine mTLS PKI, Dragon 27B + Coder 9B (64 GB+)"
-detail "  2. sanctum yoda setup     — Yoda on Signal wired to Rust proxyd :4040 → sanctum-mlx"
-detail "  3. sanctum onboard        — Cloudflare R2 encrypted backups + canary + optional AI keys"
-detail "  4. sanctum hive join      — Claim your zero-PII Sovereign Seal (Seed #1 / Founding Circle)"
+detail "                              per-machine mTLS PKI, local Dragon (${HAUS_DL_HINT})"
+detail "  3. sanctum yoda setup     — Optional: Yoda on Signal (needs a dedicated Signal number)"
+detail "  4. sanctum onboard        — Optional: Cloudflare R2 encrypted backups + restore canary"
+detail "  ★  sanctum ui             — Local zero-cloud web dashboard (http://127.0.0.1:1119)"
 printf "\n"
 
-HIVE_PROMPT="$(printf '%s  0/3 Join the zero-PII Sanctum Hive & claim your Sovereign Seal (%ssanctum hive join%s)? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
-HAUS_PROMPT="$(printf '%s  1/3 Install the full Rust Sanctum engine (%ssanctum haus install%s) now? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
-YODA_PROMPT="$(printf '%s  2/3 Set up Yoda on Signal (%ssanctum yoda setup%s) now? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
-ONBOARD_PROMPT="$(printf '%s  3/3 Run %ssanctum onboard --recipe family%s now? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+HIVE_PROMPT="$(printf '%s  1/4 Join the zero-PII Sanctum Hive & claim your Sovereign Seal (%ssanctum hive join%s)? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+HAUS_PROMPT="$(printf '%s  2/4 Install the full Rust Sanctum engine + local Dragon (%ssanctum haus install%s · %s)? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$HAUS_DL_HINT" "$DIM" "$RESET")"
+YODA_PROMPT="$(printf '%s  3/4 Optional: set up Yoda on Signal (%ssanctum yoda setup%s · needs a dedicated Signal number)? %s[y/N]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+ONBOARD_PROMPT="$(printf '%s  4/4 Optional: set up encrypted Cloudflare R2 backups (%ssanctum onboard --recipe family%s)? %s[y/N]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+    UI_DEFAULT="n"
+    UI_PROMPT="$(printf '%s  ★ Open the local Sanctum dashboard (%ssanctum ui%s → http://127.0.0.1:1119)? %s[y/N]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+else
+    UI_DEFAULT="y"
+    UI_PROMPT="$(printf '%s  ★ Open the local Sanctum dashboard (%ssanctum ui%s → http://127.0.0.1:1119)? %s[Y/n]%s: ' "$WHITE" "$BOLD" "${RESET}${WHITE}" "$DIM" "$RESET")"
+fi
+
+print_first_time_brew_hint() {
+    if [ "${BREW_WAS_ON_PATH:-1}" -eq 0 ] && [ -x /opt/homebrew/bin/brew ]; then
+        printf "\n"
+        warn "First-time Homebrew install: load PATH in this Terminal tab (or open a new tab):"
+        detail "  ${BOLD}eval \"\$(/opt/homebrew/bin/brew shellenv)\"${RESET}"
+    fi
+}
+
 if [ -t 0 ]; then
     read -r -p "$HIVE_PROMPT" hive_ans || hive_ans="n"
     if [[ "${hive_ans:-y}" =~ ^[Yy] ]]; then
@@ -382,15 +414,20 @@ if [ -t 0 ]; then
         fi
     fi
     read -r -p "$YODA_PROMPT" yoda_ans || yoda_ans="n"
-    if [[ "${yoda_ans:-y}" =~ ^[Yy] ]]; then
+    if [[ "${yoda_ans:-n}" =~ ^[Yy] ]]; then
         if sanctum yoda setup; then
             report_install_step "yoda_completed" "$SANCTUM_VER_CLEAN"
         fi
     fi
     read -r -p "$ONBOARD_PROMPT" answer || answer="n"
-    if [[ "${answer:-y}" =~ ^[Yy] ]]; then
+    if [[ "${answer:-n}" =~ ^[Yy] ]]; then
+        sanctum onboard --recipe family || true
+    fi
+    read -r -p "$UI_PROMPT" ui_ans || ui_ans="n"
+    if [[ "${ui_ans:-$UI_DEFAULT}" =~ ^[Yy] ]]; then
+        print_first_time_brew_hint
         cleanup
-        exec sanctum onboard --recipe family
+        exec sanctum ui
     fi
 elif (: < /dev/tty) 2>/dev/null; then
     read -r -p "$HIVE_PROMPT" hive_ans < /dev/tty || hive_ans="n"
@@ -404,15 +441,20 @@ elif (: < /dev/tty) 2>/dev/null; then
         fi
     fi
     read -r -p "$YODA_PROMPT" yoda_ans < /dev/tty || yoda_ans="n"
-    if [[ "${yoda_ans:-y}" =~ ^[Yy] ]]; then
+    if [[ "${yoda_ans:-n}" =~ ^[Yy] ]]; then
         if sanctum yoda setup < /dev/tty; then
             report_install_step "yoda_completed" "$SANCTUM_VER_CLEAN"
         fi
     fi
     read -r -p "$ONBOARD_PROMPT" answer < /dev/tty || answer="n"
-    if [[ "${answer:-y}" =~ ^[Yy] ]]; then
+    if [[ "${answer:-n}" =~ ^[Yy] ]]; then
+        sanctum onboard --recipe family < /dev/tty || true
+    fi
+    read -r -p "$UI_PROMPT" ui_ans < /dev/tty || ui_ans="n"
+    if [[ "${ui_ans:-$UI_DEFAULT}" =~ ^[Yy] ]]; then
+        print_first_time_brew_hint
         cleanup
-        exec sanctum onboard --recipe family < /dev/tty
+        exec sanctum ui < /dev/tty
     fi
 else
     detail "Non-interactive shell detected (no TTY) — skipping interactive prompts."
@@ -432,11 +474,7 @@ DONE
 printf '%s\n' "$RESET"
 
 say "You're ready. When you have a moment, run:"
-if [ "${BREW_WAS_ON_PATH:-1}" -eq 0 ] && [ -x /opt/homebrew/bin/brew ]; then
-    printf "\n"
-    warn "First-time Homebrew install: load PATH in this Terminal tab (or open a new tab):"
-    detail "  ${BOLD}eval \"\$(/opt/homebrew/bin/brew shellenv)\"${RESET}"
-fi
+print_first_time_brew_hint
 printf "\n"
 detail "  ${BOLD}sanctum haus install${RESET}               ${DIM}— full Rust engine (32 signed sanctum-rs binaries + Dragon)${RESET}"
 detail "  ${BOLD}sanctum haus seats${RESET}                 ${DIM}— wire \$0 flat-rate Claude / Grok / Gemini sub proxies${RESET}"
