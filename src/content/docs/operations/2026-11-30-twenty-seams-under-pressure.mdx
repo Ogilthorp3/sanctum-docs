@@ -1,0 +1,89 @@
+---
+title: "2026-11-30: Twenty Seams Under Pressure"
+description: "Running a zero-assumption security, post-quantum crypto, FFI, and privacy-silo audit across seven Sanctum repositories — closing twenty verified seams from Apple Neural Engine use-after-frees to partner-silo leaks without breaking a single v1 vault."
+heroImage: "./images/hero-2026-11-30-twenty-seams-under-pressure.png"
+heroPrompt: "Editorial technical comic and architectural pencil-sketch illustration on a deep dark slate-charcoal background with localized warm amber-gold and cool steel-teal lighting, inside a stone-and-steel alpine watchtower workshop overlooking snowy Quebec pines at twilight: on a heavy iron workbench, a precision hydraulic pressure press and jeweler's caliper test a faceted glowing amber-and-teal crystalline diamond core locked inside an armored steel manifold of interlocking seams and valves, while a green-eyed tawny Abyssinian cat sits calmly beside the workbench watching the glowing core. Zero text."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Inside a dark stone-and-steel alpine watchtower overlooking snowy Quebec pines at twilight, a hydraulic press and precision caliper test a glowing amber-and-teal diamond locked inside an armored manifold of steel valves while Tommy the green-eyed tawny Abyssinian cat watches from a stool beside the workbench](./images/hero-2026-11-30-twenty-seams-under-pressure.png)
+
+Pressure makes diamonds, the [Wizard](/agents/wizard/) said right after Dragon-3 took `:1337`. Then came the real question: what breaks when we turn that caliper on the rest of Sanctum?
+
+Fast shipping leaves seams. One subsystem assumes another checked the door. An Objective-C++ shim assumes Rust drops vectors backwards. A peer-mesh verifier scores an untrusted LoRA adapter *before* locking it inside the air-gapped VM. A partner-safe DuckDB view filters a projected timeline that already threw away the `CC` header and mailbox name.
+
+Happy-path smoke tests miss every single one.
+
+So [Windu](/agents/windu/) and [Jocasta](/agents/jocasta/) walked all seven repositories from raw source. No cached summaries. No style nitpicks. They pinned twenty real defects — six critical, eleven high, and three medium (`C-01` through `M-20`) — plus an upstream `curve25519-dalek` advisory (`RUSTSEC-2026-0620`) caught mid-flight by our `military-grade` CI gate. We closed all twenty-one in a single pass with zero backward-compatibility breaks.
+
+## Where Rust, C++, and the Neural Engine disagreed on gravity
+
+The sharpest memory-safety bug (`C-01`) hid inside `vendor/mlx-rs/mlx-lm/csrc/ane_shim.mm`, right underneath our zero-copy Apple Neural Engine prefill path. To avoid allocating sixty-four duplicate `IOSurface` buffers across layers, Layer `0` acts as the surface donor while Layers `1..63` borrow its `IOSurfaceRef` handles and evaluation mutex. Both `ane.rs` and `ane_shim.mm` carried a polite comment warning that sharers must die before their donor.
+
+Rust `Vec<T>::drop` does not read comments.
+
+It drops elements in forward index order: `0`, `1`, through `63`. Layer `0` died first, called `CFRelease` on the shared `IOSurface` buffers, and `delete`d the donor struct while sixty-three sharers still pointed at freed memory. Worse, if Layer `0` hit its runtime decline path during prefill, dropping `Option<AneLinear>` orphaned the whole stack on the spot. Meanwhile, `sanctum_ane_model_destroy` locked the sharer's mutex while `sanctum_ane_eval` locked the donor's.
+
+We refactored `g_models` in `ane_shim.mm` (`sanctum-rs@4a64acd`) around `std::shared_ptr<SanctumAneModel>`. Every sharer now holds a strong `donor_ref`, calls `CFRetain` on `in_surf` and `out_surf`, and obeys deterministic lock ordering (`lock_owner->eval_mutex` before `m->eval_mutex`) across both evaluation and teardown. Forward drop, reverse drop, or mid-flight Layer `0` decline now retire cleanly, proven by a C++ FFI donor-lifecycle self-test (`10/10` in `mlx-lm`).
+
+## Airlocks go before the exam, not after
+
+Over in `sanctum-cli` (`7216e95`), Windu flagged five high-impact boundaries across the peer mesh, release updater, and Hive compute grid:
+
+| Finding | Component | What Was Open | How It Closed |
+| :--- | :--- | :--- | :--- |
+| **`C-02`** | `mesh/verify.py`, `adapters.py` | `adopt()` ran `eval_gate.score(ref)` on the host *before* `sandbox.probe(ref)` and passed `manifest.base_model` straight to `python -m mlx_lm.lora` | Inverted Stages 3 and 4 (`hash -> signature -> sandbox -> eval -> promote`) and restricted `base_model` to validated repo slugs or approved local model roots |
+| **`C-03`** | `haus_cmd.py`, `dragon.py` | An empty `expected_sha256` skipped digest verification, release URLs lacked host allowlisting, and Keychain seeding passed secrets in `argv` | Enforced fail-closed 64-hex SHA-256 and `https://` host allowlists with pinned fallback constants; moved Keychain writes to `security -i` via `stdin` |
+| **`C-04`** | `hive/swarm_*` | Forged signatures could slash an honest worker's reputation, `/packets/claim` and `/diloco/finalize` lacked caller signatures, and `NaN`/`inf` floats bypassed credit math | Checked active lease and signature *before* slashing, added replay-protected signed register/claim/finalize envelopes, made DiLoCo rounds idempotent, and rejected non-finite floats |
+| **`H-07`** | `mesh/adapters.py`, `crypto_cmd.py` | Composite `Ed25519 + SLH-DSA-SHA2-128s` signed the raw message independently (allowing half-key substitution) and staged private keys in `TMPDIR` | Bound both halves over `"SANCTUM-COMPOSITE-ED25519-SLHDSA-SHA2-128S-V1\0" \|\| ed_pub \|\| slh_pub \|\| msg`, piped keys over `/dev/fd` with zero disk writes, and taught `sanctum crypto audit` to flag legacy Ed25519 mesh keys |
+| **`H-08`** | `mesh/artifact.py` | Leaf files and directory Merkle manifests shared raw `SHA-256` without domain tags or symlink checks | Added `sanctum-mesh-file-v1\0` and `sanctum-mesh-dir-v1\0` domain prefixes with 4-byte path lengths, rejected symlinks, and verified `size_bytes` |
+
+That `H-07` check paid rent ten minutes later, when running `sanctum crypto audit` live across `manoir.local`, `satellite.local`, and the pine outpost flagged legacy unprefixed Ed25519 mesh identity files right away while keeping all four post-quantum survival scenarios (`S1`–`S4`) green.
+
+## TCC launchers and Jocasta's partner silo
+
+On macOS, Full Disk Access belongs to a signed binary's designated requirement. Every inherited environment variable and output flag becomes an attack surface.
+
+In [SanctumBridge](/architecture/sanctum-bridge/) (`sanctum-bridge@aca9d1a`, `C-05` and `M-20`), `ALLOWED_ENV_VARS` previously let an unprivileged local caller override `HOME`, `SANCTUM_BRIDGE_PORT`, and `SANCTUM_BRIDGE_TOKEN*`. A local script could redirect FDA-privileged SQLite reads and access logs, while `server.js` materialized full `.all()` result sets before checking row caps or writing audit entries on `504` timeouts.
+
+We sealed both doors at once: `launcher/main.c` strips those environment overrides and pins `HOME` directly from `getpwuid(getuid())->pw_dir` under `SANCTUM_BRIDGE_SEALED=1`, while `server.js` enforces `O_NOFOLLOW` + `realpath` + `uid` ownership across every store, streams bounded `stmt.iterate()` rows, and records `appendAccess()` inside `finally` (`406/406` tests green).
+
+Next door in [Sanctum CRM](/architecture/crm-architecture/) (`sanctum-crm@2a3d5c4`, `C-06` and `M-19`), Jocasta's `v_timeline_work` view had been filtering `v_timeline`. Big problem: `v_timeline` had already discarded `email_history.account`, `account_type`, and `cc`. Personal cloud mail, family-CC'd inbound threads, and first-name collisions on messaging channels could bleed across the boundary, while `connect_ro()` still opened `workspace.duckdb` instead of `workspace-work.duckdb`.
+
+We rebuilt `v_timeline_work` directly over the per-channel base tables while preserving its exact seven-column schema:
+
+```sql
+-- email_candidates inside v_timeline_work: work mailbox only, never personal
+WHERE COALESCE(eh.received_at, eh.sent_at) IS NOT NULL
+  AND lower(trim(COALESCE(eh.account, ''))) = 'work-account'
+  AND lower(trim(COALESCE(eh.account_type, ''))) <> 'personal'
+```
+
+Inbound and outbound `sender`, `recipients`, and `cc` addresses now clear personal handle, domain, and name blocklists plus work allowlists. Messaging channels match strictly on normalized handles — never display names. Work sessions route `connect_ro()` onto `workspace-work.duckdb`, `email-compose --work` fails closed through Laya and `O_NOFOLLOW`, `email --n N` hydrates the real Nth Mail.app match, and `messages_reader.swift` snapshots via `O_NOFOLLOW` into a `0700` `mkdtemp` directory with `--out` jailed to `~/.openclaw/`, `~/.sanctum/`, or `NSTemporaryDirectory()` at `0600` (`589` `pytest` + `15/15` helper tests green).
+
+## Vault Armor v2, speculative penalties, and seam #21
+
+Eleven more fixes swept the daemons, installer, menu bar, and coding harness clean:
+
+- **[Vault Armor](/architecture/vault-armor/) (`H-10`, `sanctum-rs@4a64acd`):** Split `--post-unlock-cmd` cleanly instead of passing the whole string as `argv[0]` (`ENOENT`), wrote shares and ML-KEM keys atomically at `0600` (`O_NOFOLLOW`), pre-allocated `Zeroizing` passphrase buffers so AES-GCM tags never reallocate plaintext, validated witness SSH hosts before `--`, and shipped length-prefixed `v2` AAD while keeping `v1` unseal intact (`19/19` tests).
+- **Edge & Cathedral (`H-11`, `H-12`, `M-18`, `sanctum-rs@4a64acd`):** `sanctum-pq-terminator` overwrites `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` at the edge and caps sockets (`1024`) plus TLS handshakes (`10s`). `sanctum-mlx` advances draft tokens across `repetition_penalty` during batched speculative verify, bounds HTTP bodies (`64 MiB`), and wires graceful mTLS shutdown. `sanctum-idle` clears `starting=false` via RAII on client drop, and `sanctum-sub-proxy` drains excess `agy` output into `sink()`.
+- **Control Plane & Menu Bar (`H-09`, `H-13`–`H-17`):** `sanctum-haus@5eac6be` validates `/etc/sudoers.d/lima` via `visudo -cf` before `0440` install. `sanctum-cli@7216e95` locks `~/.sanctum/state` to `0750`, stages TB5 runners in `0700 ~/.sanctum/run`, hardens `sanctum ui` against DNS rebinding and CSRF, requires Bearer auth on all eight Mesh Tracker routes, fixes the [Endocrine](/architecture/endocrine-system/) `tick` plist and sentinel quoting (`10/10` self-tests), and restores DHCP via `-setdhcp` on failed network heals. Finally, `sanctum-swiftbar@976c906` strips `|`/`\n` injection under `flock` (`38/38` suites), and `sanctum-mbp@99eea12` forwards task prompts cleanly (`5/5` suites).
+
+<Aside type="caution" title="Why CI advisories stay hard-gated">
+  Five minutes after `sanctum-rs@4a64acd` pushed, GitHub Actions `military-grade` failed `cargo deny` on `RUSTSEC-2026-0620` — an upstream scalar-multiplication bug in `curve25519-dalek`'s AVX-512 backend. Advisories here are a hard gate, not a sticker. Upgrading `curve25519-dalek` to `5.1` and `ed25519-dalek` to `3.0` (`sanctum-rs@2fb9205`) cleared the tree and shipped inside notarized `rust-v1.0.5`.
+</Aside>
+
+## What it is not
+
+- **Zero forced vault re-seals or sudden kills:** Existing `v1` Vault Armor envelopes unlock unchanged, legacy Ed25519 mesh keys verify with an audit `WARN` until rotated, and live Dragon-3 traffic on `:1337` / `:6669` never dropped a request.
+- **Root TCC bundles keep their human key turn:** Unsigned `Sanctum Bridge.app` (`aca9d1a`) and `sanctum-messages-reader` (`2a3d5c4`) build cleanly on `satellite.local`, while Developer-ID signing and root `/usr/local/libexec/sanctum` installation stay behind the Wizard's interactive Keychain and `sudo` ceremony.
+
+## Lineage
+
+- [Four Rings and the Honest Funnel](/operations/2026-11-27-four-rings-and-the-honest-funnel/) — the `S1`–`S4` post-quantum sweep behind `sanctum crypto audit`
+- [Arete and the Third Dragon](/operations/2026-11-30-arete-and-the-third-dragon/) — the `v1.0.12` and notarized `rust-v1.0.5` release cut alongside these fixes
+- [Sanctum Vault Armor (BFU/AFU)](/architecture/vault-armor/) — the 2-of-3 TOPRF + ML-KEM-768 + Shamir envelope upgraded to `v2` length-prefixed AAD
+- [SanctumBridge](/architecture/sanctum-bridge/) and [TCC Identity Anchors](/architecture/tcc-identity-anchors/) — why FDA-entitled helpers seal their own environment
+
+Windu logged twenty-one closed seams, Jocasta locked the partner ledger to its own database, and every worktree across the fleet settled at zero dirty files.
