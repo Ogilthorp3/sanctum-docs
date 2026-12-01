@@ -1,0 +1,90 @@
+---
+title: Ultra GPU Flywheel
+description: Converting expiring Google AI Ultra cloud GPUs and monthly developer credits into permanent local Apple Silicon assets through a fail-closed OPSEC airlock, deterministic PEFT-to-MLX conversion, and local Jedi Trials.
+heroImage: "./images/hero-ultra-gpu-flywheel.png"
+heroPrompt: "Hand-drawn black-and-white graphite pencil sketch on clean off-white paper, wide 16:9 editorial technical illustration. A heavy brass-and-iron flywheel mounted on a workshop stone bench inside a timber cottage, connected through an arched iron airlock gate in the wall to a distant luminous cloud anvil high in the sky. One subtle localized warm amber glow highlights the airlock seal and the spinning rim of the flywheel where freshly forged metallic gear teeth return through the gate. Fine crosshatching, architectural drafting precision, zero text, no letters, no numbers, no labels."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Hand-drawn graphite pencil sketch of a brass-and-iron flywheel on a workshop stone bench inside a timber cottage, linked through an arched iron airlock gate glowing warm amber to a luminous cloud anvil in the sky](./images/hero-ultra-gpu-flywheel.png)
+
+A flywheel only stores energy if the clutch disengages cleanly. Leave the motor coupled and it drains you. Leave bundled cloud silicon idle and it evaporates on a ninety-day clock.
+
+The **Ultra GPU Flywheel** bridges two already-funded Google AI Ultra ledgers without weakening the haus boundary. Colab compute units roll over for ninety days on a FIFO timer. Monthly Google Developer Program cloud credits cover Gemini Batch API calls and pay-as-you-go Google Cloud workloads for twelve months. Neither ledger serves production traffic on `:1337` or `:6502`. Neither touches private haus records. Both drive a one-way forge that turns expiring cloud hours into permanent local weights, synthetic counterfactual corpora, BF16 steering vectors, and speculative draft heads that run on Apple Silicon long after the rental ends.
+
+## The Airlock Contract
+
+[Windu](/agents/windu/) draws the line before a single byte crosses outbound. Cloud GPUs are an ephemeral CUDA foundry, never a resident cathedral and never a vault mirror. Every script, dataset, and environment flag passes through `sanctum-colab` before `google-colab-cli` (`v0.8.0`) allocates a VM:
+
+| Invariant | Enforcement | Failure Behavior |
+| :--- | :--- | :--- |
+| **Strict accelerator allowlist** | `config/colab.yaml` permits only `CPU`, `T4`, `L4`, `A100`, `H100`, `G4`, and TPUs `V5E1`/`V6E1` | Refuses typos with exit `2` before any RPC (blocks upstream `colab` CLI's silent fallback to `A100`) |
+| **Hard-blocked vault paths** | Symlink-resolved check against `~/.sanctum/{memory,secrets,crm,certs,vault-cold,identity-genesis}`, `~/.ssh`, `~/Library/{Messages,Mail}` | Hard-blocks with zero override flag |
+| **Secret and PII redaction** | Built-in regex scanner + optional local `sanctum-presidio` (`127.0.0.1:5002`) | Hard-blocks secrets without echoing matched values; blocks non-synthetic emails, private IPs, and haus hostnames |
+| **Unconditional teardown** | Isolated per-job `--config` state + `SIGINT`/`SIGTERM` + `finally:` `colab stop` | Releases the VM even when remote training throws an exception |
+| **Local promotion gate** | All remote artifacts land in `~/.sanctum/staging/colab/<job-id>/` with SHA-256 `manifest.json` | Never writes to `~/.sanctum/adapters/production-champion`; every adapter must still clear [The Jedi Trials](/architecture/jedi-trials/) |
+
+Live testing exposed a subtle kernel trap. Remote IPython `colab exec` prints a Python traceback and can still exit `0`. The managed runner now wraps remote script execution in a deterministic return-code sentinel so crashes fail closed before download starts, while the `finally:` block still tears down the VM.
+
+## Three Layers, One Flywheel
+
+Every component lives in `~/.sanctum-mbp` and deploys via durability symlinks into `~/.sanctum` and `~/.local/bin`, complementing peer-to-peer Apple Silicon sharing on the [Hive Compute Grid](/architecture/hive-compute-grid/):
+
+1. **Layer 1 — Burst Runner and Adapter Bridge (`sanctum-colab`, `sanctum-peft-to-mlx`):**
+   * Wraps `google-colab-cli` with Keychain-backed OAuth2 (`google-colab-cli` keyring service; zero plaintext token files on disk) and logs every job's duration, hardware tier, and estimated compute units to `~/.local/state/sanctum/colab-ledger.jsonl`.
+   * Converts downloaded PyTorch/PEFT safetensors (`lora_A` `(r, in)`, `lora_B` `(out, r)`) into the exact [LoRA in Rust](/architecture/lora-rust/) layout (`lora_a` `(in, r)`, `lora_b` `(r, out)` for 2D projections; un-transposed `(num_experts, r, in)` / `(num_experts, out, r)` for 3D MoE `switch_mlp`).
+   * Preserves **F32** adapter weights (the C3 precision invariant required by Stage-2 fused Metal LoRA), decodes BF16 safetensors losslessly without PyTorch locally, emits integer `alpha` only when integral (or `scale`-only for rsLoRA), rejects `NaN`/`Inf` and unmatched pairs, and verifies shapes against a local quantized checkpoint header via `--verify-against-base`.
+2. **Layer 2 — Opt-In Agent MCP (`sanctum-colab-mcp.sh`):**
+   * Wraps `googlecolab/colab-mcp` (`v1.0.1`) for research harnesses (`~/.gemini/antigravity-cli/mcp_config.json`), keeping JSON-RPC stdout clean and routing logs into mode `0700` `~/.sanctum/logs/colab-mcp/`.
+   * Never wired into always-on ops daemons or `proxyd`.
+3. **Layer 3 — Half-Price Gemini Batch Engine and Billing Guardrail (`sanctum-gemini-batch`):**
+   * Reads the credited Google AI Studio key from macOS Keychain (`service=gemini-api-key`, `account=sanctum` — identical to `sanctum-proxy/src/keychain.rs`) and gates every input file through `sanctum-colab scan`.
+   * Uses the asynchronous **Gemini Batch API** (`models/{model}:batchGenerateContent`, fifty percent discount) to generate synthetic `mlx-finetune` counterfactual traces (`synth`) and blind cross-family JSON verdicts (`judge`), bounded by a monthly Google Cloud Billing budget alert.
+
+## Four Cloud Templates Mapped to Sanctum Workloads
+
+Four pre-hardened CUDA templates live under `~/.sanctum/scripts/colab-templates/`. Each disables Colab's implicit UI `HF_TOKEN` timeout, shims Colab's stale preinstalled `torchao` dispatcher when unused, and targets `transformers` v5 `warmup_steps`:
+
+| Template | Target Hardware | What Returns Through the Airlock |
+| :--- | :--- | :--- |
+| `lora_forge.py` | `L4` / `A100` / `H100` / `G4` | Standard PEFT BF16/QLoRA adapter + `train_metrics.json`, ready for `--convert-lora` |
+| `ahsoka_sweep.py` | `L4` (`1.9 CU/hr`) | Single-VRAM-load multi-candidate LoRA grid for [Ahsoka](/agents/ahsoka/) 9B and `council-autoresearch`; ranks by `eval_loss` and exports only the winner |
+| `ablation_extract.py` | `G4` (96 GB) / `H100` (80 GB) | Pure BF16 4-tensor directional steering safetensors (`alpha`, `dirs`, `layers`, `norms`) free of 4-bit quantization noise |
+| `dflash2_train.py` | `H100` / `G4` (off-peak) | 81-tensor BF16 `DFlash2DraftModel` checkpoint preserving `[5, 19, 33, 47, 61]` taps and unsuffixed `candidate_selector` codebooks for `sanctum-mlx` |
+
+The division of labor stays sharp. Private data stays inside the ledger documented in [Privacy](/operations/privacy/). Metal verification — `blade`, `skirmish`, and `velocity` — stays on Apple Silicon. CUDA trains faster. Metal proves truth.
+
+## Operator Commands
+
+```bash
+# Verify CLI, Keychain OAuth2, PEFT converter, MCP, and credited Gemini key
+sanctum-colab doctor
+
+# Run the self-proving drill (6 offline gates; add --live or --live-gpu for cloud proof)
+sanctum-colab drill --live
+
+# Generate synthetic counterfactual training traces at 50% off via Gemini Batch API
+sanctum-gemini-batch synth --model gemini-3.8-flash \
+  --prompts synth_prompts.jsonl --out synth_dataset.jsonl
+
+# Sweep LoRA candidates on Colab L4 and auto-convert the winner to MLX staging
+sanctum-colab run --gpu L4 \
+  --upload synth_dataset.jsonl:/content/train.jsonl \
+  --install peft --install trl --install datasets --install accelerate --install bitsandbytes \
+  --download /content/out_adapter --convert-lora \
+  ~/.sanctum/scripts/colab-templates/ahsoka_sweep.py -- \
+  --model Qwen/Qwen2.5-7B-Instruct \
+  --grid "lr=1e-5,r=16,alpha=16;lr=2e-5,r=16,alpha=32" --qlora-4bit
+```
+
+## What EETISMAD Looks Like Here
+
+<Aside type="note" title="EETISMAD verification ledger (2026-11-30)">
+  * **Everything E2E Tested:** `14/14` hermetic unit tests pass (`tests/test_sanctum_colab.py`); `sanctum-colab drill --live` clears `8/8` gates (`max_fwd_err=5.96e-08`, `max_dw_err=0.00e+00`); live `flywheel-proof-03` ran end-to-end from 50%-off Gemini Batch output through Colab L4 PEFT training (`44.79s`), SHA-256 staging, `sanctum-peft-to-mlx` (`336` F32 tensors), Apple Silicon `mlx.core.load` (`has_nan=False`), and verified zero-leak teardown (`Active assignments: 0`, `0.03` CUs).
+  * **in Sanctum-docs:** This chapter, unique hero `hero-ultra-gpu-flywheel.png` cleared by `hero-dupe-check.py`, sidebar entry under *2. Training & The Jedi Trials*, passing `contrib-check.py`, `story-check.py`, and `astro build`.
+  * **Merged:** Landed via `gitsync` on `origin/main` in `sanctum-mbp` and `sanctum-docs` under [Engineering Discipline](/architecture/engineering-discipline/).
+  * **And Deployed:** Live paths in `~/.sanctum/{config,bin,scripts}` and `~/.local/bin` are symlinks straight into `~/.sanctum-mbp`, verified through those symlinked paths.
+</Aside>
+
+That is the whole clutch. When Ahsoka needs a fast grid sweep or the hub needs a fresh DFlash2 head, the iron door opens long enough to strike on the cloud anvil, then clicks shut. The weights come home through Windu's airlock. The billing meter drops back to zero. The flywheel keeps spinning on local silicon.

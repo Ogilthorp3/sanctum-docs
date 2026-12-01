@@ -256,6 +256,7 @@ export default defineConfig({
 								{ label: 'Eval Harness', slug: 'architecture/eval-harness' },
 								{ label: 'Sanctum Olympics', slug: 'architecture/sanctum-olympics' },
 								{ label: 'Dragonforge', slug: 'architecture/dragonforge' },
+								{ label: 'Ultra GPU Flywheel', slug: 'architecture/ultra-gpu-flywheel' },
 								{ label: 'The Carmack Optimization', slug: 'architecture/carmack-optimization' },
 								{ label: 'Training Lessons', slug: 'architecture/training-lessons' },
 							],
