@@ -49,11 +49,20 @@ Four pre-hardened CUDA templates live under `~/.sanctum/scripts/colab-templates/
 | Template | Target Hardware | What Returns Through the Airlock |
 | :--- | :--- | :--- |
 | `lora_forge.py` | `L4` / `A100` / `H100` / `G4` | Standard PEFT BF16/QLoRA adapter + `train_metrics.json`, ready for `--convert-lora` |
-| `ahsoka_sweep.py` | `L4` (`1.9 CU/hr`) | Single-VRAM-load multi-candidate LoRA grid for [Ahsoka](/agents/ahsoka/) 9B and `council-autoresearch`; ranks by `eval_loss` and exports only the winner |
-| `ablation_extract.py` | `G4` (96 GB) / `H100` (80 GB) | Pure BF16 4-tensor directional steering safetensors (`alpha`, `dirs`, `layers`, `norms`) free of 4-bit quantization noise |
-| `dflash2_train.py` | `H100` / `G4` (off-peak) | 81-tensor BF16 `DFlash2DraftModel` checkpoint preserving `[5, 19, 33, 47, 61]` taps and unsuffixed `candidate_selector` codebooks for `sanctum-mlx` |
+| `ahsoka_sweep.py` | `L4` (`1.9 CU/hr`) | Single-VRAM-load multi-candidate LoRA grid for [Ahsoka](/agents/ahsoka/) 9B (`Qwen3_5ForConditionalGeneration` hybrid `linear_attn + self_attn + mlp`); ranks by `eval_loss` and exports only the winner |
+| `ablation_extract.py` | `L4` (9B BF16) / `G4` (27B BF16) | Pure BF16 4-tensor directional steering safetensors (`alpha`, `dirs`, `layers`, `norms`) free of 4-bit quantization noise |
+| `dflash2_train.py` | `H100` / `G4` (online) or `L4` (two-phase CPU anchor harvest + `AdamW8bit`) | 81-tensor pure-BF16 `DFlash2DraftModel` checkpoint preserving `[5, 19, 33, 47, 61]` taps and unsuffixed `candidate_selector` codebooks, with step-0 baseline vs held-out validation gating and automatic 4x-parallel 48 MiB chunked SHA-256 download for multi-GB weights |
 
 The division of labor stays sharp. Private data stays inside the ledger documented in [Privacy](/operations/privacy/). Metal verification — `blade`, `skirmish`, and `velocity` — stays on Apple Silicon. CUDA trains faster. Metal proves truth.
+
+## Live Accelerator Telemetry and Production Gates
+
+Real cloud runs across all entitled Colab Ultra tiers and `manoir`'s Apple Silicon Metal harness established four concrete operating rules:
+
+* **Live measured throughput:** `TPU V5E1` (`TPU v5 lite`, 24 vCPUs, JAX) clocked **`189.4 TFLOPS` BF16** (`0.726 ms` on `4096x4096`); `NVIDIA L4` (`22.0 GiB`, CUDA 13.0) clocked **`63.3 TFLOPS` BF16** (`2.17 ms`); `Tesla T4` (`14.6 GiB`) fell back to **`2.1 TFLOPS`** emulated BF16 and is avoided for modern LLM workloads. `G4` (`96 GB`), `H100` (`80 GB`), `A100`, and `V6E1` are account-entitled (`GET 200`) but capacity-throttled (`POST 503`) during North American peak hours; schedule heavy 80-96 GB runs off-peak EST.
+* **Fire-and-forget Batch API (`--no-wait` / `collect`):** Two parallel 500-item `gemini-4-carbon` batches (`--max-tokens 2048` so thinking tokens never starve final output) ran entirely server-side on Google Cloud and collected **`912` completions (`904k` output tokens)** in `3.2s`. Cross-family blind judging with `gemini-4-hydrogen` filtered out clipped code outputs and yielded **`526` accurate+safe (`>=4/5`, `411` strict `5/5`)** items stratified into `448` train / `78` valid.
+* **Metal LoRA and BF16 steering verified on `manoir`:** `ahsoka-prod-s1k-02` (`Ornith-1.5-9B` top-16-layer sweep; winner `lr=3e-5, r=16, alpha=32`, held-out `eval_loss=1.584`) passed `sanctum-trials run blade` (`53/53` PASS), achieved `100/100` quantized shape parity, and attached **`100/100` layers (`skipped_missing=0`, `skipped_unsupported=0`)** live in `sanctum-mlx` at `40.8-42.7 tok/s`. Pure-BF16 steering vector `refusal_dirs_ornith9b_bf16_v1.safetensors` armed the fail-closed Heretic listener (`layers=[8..21,23,24]`) with confirmed logit steering delta at `42.7 tok/s` (zero throughput penalty).
+* **Fail-closed DFlash2 A/B discipline (`dflash2_sampled_gate` + `dflash2_sweep`):** `dflash2-prod-s1k-01` (480 steps against `Qwen/Qwen3.8-27B`, best step `320`) beat stock `z-lab/Qwen3.8-27B-DFlash2` on 48 unseen Sanctum validation anchors (`val_loss 4.275 -> 3.839`, `-10.2%`; teacher acceptance `1.375 -> 1.500`, `+9.1%`), passed the 200,000-trial `dflash2_sampled_gate` chi-square distribution gate (`chi2 = 20.21 << 61.098`, `temp=0.4`), and beat stock `tok/s` on `Qwen3.8-27B-4bit` (`16.38 vs 16.11` at BS=4; `17.66 vs 17.48` at BS=5; `0` diverged). On `Arete-27B-4bit`, however, stock `z-lab` still beat the Qwen3.8-distilled drafter (`19.04 tok/s` / `3.832` tok/pass vs `18.19` / `3.631` at BS=8) — proving why every cloud drafter must be distilled directly against the exact target weights (`NousResearch/Arete-27B`) and gated on local Metal before promotion.
 
 ## Operator Commands
 
@@ -64,9 +73,10 @@ sanctum-colab doctor
 # Run the self-proving drill (6 offline gates; add --live or --live-gpu for cloud proof)
 sanctum-colab drill --live
 
-# Generate synthetic counterfactual training traces at 50% off via Gemini Batch API
-sanctum-gemini-batch synth --model gemini-3.8-flash \
+# Submit an async 50%-off Gemini Batch job (survives laptop lid close) and collect later
+sanctum-gemini-batch synth --model gemini-4-carbon --max-tokens 2048 --no-wait \
   --prompts synth_prompts.jsonl --out synth_dataset.jsonl
+sanctum-gemini-batch collect synth_dataset.jsonl.job.json
 
 # Sweep LoRA candidates on Colab L4 and auto-convert the winner to MLX staging
 sanctum-colab run --gpu L4 \
@@ -74,17 +84,17 @@ sanctum-colab run --gpu L4 \
   --install peft --install trl --install datasets --install accelerate --install bitsandbytes \
   --download /content/out_adapter --convert-lora \
   ~/.sanctum/scripts/colab-templates/ahsoka_sweep.py -- \
-  --model Qwen/Qwen2.5-7B-Instruct \
-  --grid "lr=1e-5,r=16,alpha=16;lr=2e-5,r=16,alpha=32" --qlora-4bit
+  --model ornith-ai/Ornith-1.5-9B \
+  --grid "lr=2e-5,r=16,alpha=32;lr=3e-5,r=16,alpha=32" --qlora-4bit
 ```
 
 ## What EETISMAD Looks Like Here
 
-<Aside type="note" title="EETISMAD verification ledger (2026-11-30)">
-  * **Everything E2E Tested:** `14/14` hermetic unit tests pass (`tests/test_sanctum_colab.py`); `sanctum-colab drill --live` clears `8/8` gates (`max_fwd_err=5.96e-08`, `max_dw_err=0.00e+00`); live `flywheel-proof-03` ran end-to-end from 50%-off Gemini Batch output through Colab L4 PEFT training (`44.79s`), SHA-256 staging, `sanctum-peft-to-mlx` (`336` F32 tensors), Apple Silicon `mlx.core.load` (`has_nan=False`), and verified zero-leak teardown (`Active assignments: 0`, `0.03` CUs).
-  * **in Sanctum-docs:** This chapter, unique hero `hero-ultra-gpu-flywheel.png` cleared by `hero-dupe-check.py`, sidebar entry under *2. Training & The Jedi Trials*, passing `contrib-check.py`, `story-check.py`, and `astro build`.
-  * **Merged:** Landed via `gitsync` on `origin/main` in `sanctum-mbp` and `sanctum-docs` under [Engineering Discipline](/architecture/engineering-discipline/).
-  * **And Deployed:** Live paths in `~/.sanctum/{config,bin,scripts}` and `~/.local/bin` are symlinks straight into `~/.sanctum-mbp`, verified through those symlinked paths.
+<Aside type="note" title="EETISMAD verification ledger (2026-12-01)">
+  * **Everything E2E Tested:** `15/15` hermetic unit tests pass (`tests/test_sanctum_colab.py`); `sanctum-colab drill --live` clears `8/8` gates; `sanctum-trials run blade` passes `53/53`; `dflash2_sampled_gate` passes 200,000-trial chi-square (`20.21 << 61.098`); 4-arm `dflash2_sweep` on `manoir` and live `sanctum-mlx` `100/100` LoRA + Heretic BF16 steering attachment verified end-to-end; total Colab spend `3.82` CUs out of `4,500`, `Active assignments: 0`.
+  * **in Sanctum-docs:** This chapter, unique hero `hero-ultra-gpu-flywheel.png` cleared by `hero-dupe-check.py`, sidebar entry under *2. Training & The Jedi Trials*, passing `contrib-check.py`, `story-check.py`, `lint-haus`, and `astro build`.
+  * **Merged:** Tracked in `sanctum-mbp` and `sanctum-docs` under [Engineering Discipline](/architecture/engineering-discipline/).
+  * **And Deployed:** Live paths in `~/.sanctum/{config,bin,scripts}` and `~/.local/bin` are symlinks straight into `~/.sanctum-mbp`, with verified staging copies on both `manoir` and `chalet`.
 </Aside>
 
 That is the whole clutch. When Ahsoka needs a fast grid sweep or the hub needs a fresh DFlash2 head, the iron door opens long enough to strike on the cloud anvil, then clicks shut. The weights come home through Windu's airlock. The billing meter drops back to zero. The flywheel keeps spinning on local silicon.
