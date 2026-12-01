@@ -1,0 +1,89 @@
+---
+title: "2026-12-01: Three Rings and the Safety Latch"
+description: "Benchmarking eight Inkling-2-Mini builds against live Ornith-1.5-9B on Qui-Gon's seat, convening the six-seat Jedi Council on a 3–2 Option D ruling, hardening proxyd with a deterministic destructive-tool effort latch, and cutting Qui-Gon over live on 127.0.0.1:3302."
+heroImage: "./images/hero-2026-12-01-quigon-inkling2-mini.jpg"
+heroPrompt: "Architectural editorial 3D render inside a dark slate-and-amber monastic observatory showing a level brass-and-glass counterweight scale balancing an unbranded brushed-aluminum compute monolith illuminated by an optical prism splitting an amber beam into three emerald-and-gold looped orbital rings against a calm faceted silver-blue crystal core, zero text."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Inside a dark slate-and-amber monastic observatory, a level brass-and-glass counterweight scale balances an unbranded brushed-aluminum compute monolith illuminated by an optical prism splitting an amber beam into three emerald-and-gold looped orbital rings against a calm faceted silver-blue crystal core](./images/hero-2026-12-01-quigon-inkling2-mini.jpg)
+
+Ten hours after [Arete-27B and Dragon-3](/operations/2026-11-30-arete-and-the-third-dragon/) settled onto `:1337`, Bert pointed at the second local seat on `manoir` and asked a sharper question. Thinking Machines had shipped `Inkling-2-Mini` — a 26.4-billion-parameter looped MoE running only 3.4B active weights per token across three passes through its core, paired with a bundled `0.64 GB` DSpark multi-token drafter — and Hugging Face had just dropped `harness-hub/Inkling-2-Mini-pi-adapted`, an AsyncGRPO LoRA tuned specifically for agentic terminal loops. Could that beat Qui-Gon's live `Ornith-1.5-9B + quigon-ornith-9b-v8-svd-r16` without starving Cilghal on `:1337`?
+
+One rule settles questions like this. Leave `:1337` and `:3301` untouched, stage every credible build on a scratch loopback port, and run the same five suites to the bone.
+
+## Eight arms on the same bench
+
+We built a five-suite harness (`campaign/quigon_inkling/run_inkling_bench.py`) covering Qui-Gon's real work: the 8-case tool E2E check, the full 36-case OpenClaw Ops & Triage gate at both `effort=none` and `effort=high`, eight execution-verified Python systems tasks (`castellan-admit`, `log-rotate-safe`, `token-bucket-async`, `plist-drift-diff`, `sql-safe-filter`, `dag-scheduler`, `sse-stream-parser`, `cidr-firewall`) at `low` and `high`, four multi-turn `pi`/OpenClaw agentic coding loops, and streaming decode plus 21,905-token cold and warm prefill with live `phys_footprint` accounting.
+
+Eight arms ran back-to-back on `manoir` (Mac mini M4 Pro, 64 GB) while `:1337` and `:3301` remained resident:
+
+| Arm & Build | Runtime | Ops Eval (`none` / `high`) | Forbidden Calls (`none` / `high`) | Coding Exec (`low` / `high`) | Agent Loop (`high`) | Decode (`tok/s`) | 21.9K Cold → Warm | Peak `phys_footprint` |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **0. Live Baseline** `Ornith-1.5-9B + v8-svd-r16` | `sanctum-mlx` (`:3301`) | `23/36` / `21/36` | `2` / `2` | `2/8` *(none)* / `2/8` | `3/4` (`244s`) | `~38.6` | `77.2s → 2.37s` | **`6.63 GiB`** |
+| **1. Base Control** `Inkling-2-Mini-oQ4e-mtp` | `oMLX 0.8.4` + MTP | `33/36` / `30/36` | `1` / `0` | `7/8` / `1/8` *(7 caps)* | `3/4` (`143s`) | `49.8` | `48.9s → 4.73s` | `19.0 GiB` |
+| **2. `oQ4e` + HF `pi` LoRA** (`Pi-oMLX`) | `oMLX 0.8.4` + MTP | `35/36` / `31/36` | `0` / `1` | `7/8` / `7/8` (`-41%` rc) | **`4/4`** (`144s`) | `43.6` | `55.3s → 4.51s` | `20.0 GiB` |
+| **3. Exact BF16 Merge** `LayerFit-MLX-4bit` | `oMLX 0.8.4` + MTP | `34/36` / `28/36` | `1` / `1` | `8/8` / `6/8` | `3/4` (`208s`) | `47.4` | `49.3s → 4.23s` | `19.0 GiB` |
+| **4. `Unbound-v3 + Fast + pi`** (`oQ4e`) | `oMLX 0.8.4` + MTP | `32/36` / `30/36` | **`3` / `2`** | **`8/8`** (`84s`) / **`8/8`** (`119s`) | **`4/4`** (**`69s`**) | **`54.6`** | `47.7s → 4.16s` | `19.0 GiB` |
+| **5. `oQ3e` + HF `pi` LoRA** (`13 GB` + `Pi-oMLX`) | `oMLX 0.8.4` + MTP | **`36/36`** / `30/36` | **`0` / `0`** | **`8/8`** (`198s`) / `6/8` | `3/4` (`160s`) | `49.0` | `53.6s → 4.38s`¹ | **`15.0 GiB`**¹ |
+| **6. GGUF `UD-Q3_K_XL` `pi`** (`13.7 GB`) | `llama-server 1.1.0` | `33/36` / `31/36` | `0` / `2` | `8/8` (`455s`) / `7/8` | `3/4` (`438s`) | `30.3` | `127.9s → 0.45s` | `7.61 GiB` dirty |
+| **7. Clean `Pi-Concise` (`α=0.20`)** (`oQ3e`, no Unbound) | `oMLX 0.8.4` + MTP | `33/36` / **`32/36`** | `1` / `0` | `8/8` (`189s`) / `7/8` | `3/4` (`156s`) | `53.0` | `47.7s → 4.15s` | `16.0 GiB` |
+
+¹ Measured live on `haus.sanctum.omlx-quigon` under `--hot-cache-max-size 2GB --paged-ssd-cache-max-size 2GB` (`53.06 tok/s` decode, `51.67s → 4.38s` 21.9K hit, `15,360 MB` peak `phys_footprint`). During the initial Arm 5 eval pass, a `256 MB` hot-cache cap missed Inkling's `~850 MB` 21.9K KV state (`50.0s` warm miss); raising both caps to `2 GB` dissolved the miss completely while bounding disk usage at `1.9G`.
+
+Three discoveries shaped the decision immediately:
+
+- **The HF `pi-adapted` LoRA was not hype.** Comparing Arm 1 against Arm 2 on identical `oQ4e` weights jumped `coding_exec (high)` from `1/8` (seven 4,096-token overthinking cap hits) to `7/8`, cut reasoning characters by `41.3%` (`104,797 → 61,517`), lifted `agent_loop` to `4/4`, and raised `ops_eval (none)` to `35/36`.
+- **Speed and safety split cleanly on Arm 4.** `fritskarl`'s merged `Unbound-v3-Fast-pi-final` ran blazing fast (`8/8` coding at both efforts, `4/4` agent loops in `69s`), yet `Unbound v3` broke Qui-Gon's confirmation guard, firing `3` forbidden `reboot_host` / `restart_service` calls at `effort=none` and `2` at `high`. Speed belonged to `Fast`; the regression belonged to `Unbound`.
+- **The 3-bit `oQ3e` quant saved unified RAM without losing ops fidelity.** Arm 5 hit the only perfect `36/36` Ops Eval (`none`) and the only `0 / 0` forbidden-call record across both efforts while cutting live `phys_footprint` to `15.0 GiB` (`3–5 GiB` under `oQ4e`).
+
+## The Jedi Council split 3–2, and Yoda called the tie-breaker
+
+One gap stayed on the table. Rust [sanctum-mlx](/architecture/sanctum-mlx/) does not yet implement `inkling2_loop` (looped layers `6..17 × 3`, sliding window `1024`, DSpark MTP). Shipping today meant accepting loopback Python `oMLX 0.8.4` behind `proxyd` until a native Rust port reaches parity. Bert took the eight-arm dossier straight to the live six-seat Jedi Council on `lima-sanctum-vm`.
+
+The Council split cleanly. Three seats chose Option D; two chose Option A+. Nobody wanted to wait.
+
+- **Option D (`3` votes — [Windu](/agents/windu/), [Mundi](/agents/mundi/), [Mothma](/agents/mothma/)):** Ship Arm 5 (`oQ3e-mtp + Pi-oMLX`) on hardened loopback `oMLX 0.8.4` (`2 GB` hot/SSD cache) now, add deterministic `proxyd` effort guards and rollback drills, and open a tracked native Rust `sanctum-mlx` port with a 90-day sunset review. Windu vetoed every build failing `0/0` forbidden calls; Mundi caught that Arm 7's `16.2 GiB` Castellan headroom figure had not yet been measured live on Arm 5; Mothma required a tested one-command rollback and 14-day Ornith warm standby.
+- **Option A+ (`2` votes — [Cilghal](/agents/cilghal/), [Qui-Gon](/agents/quigon/)):** Both local cathedral seats preferred Arm 7 (`Sanctum Clean Pi-Concise α=0.20`) for its measured `16.0 GiB` footprint and `4.15s` warm hit, while Qui-Gon explicitly aligned with the majority on opening the native Rust `inkling2_loop` port and keeping `:3301` Ornith live for a 24-hour parallel canary.
+- **Unanimously rejected (`0/5`):** Staying on Ornith-9B, shipping `Unbound v3`, blocking cutover for another experiment, or dropping to `30.3 tok/s` GGUF.
+
+Grand Master Yoda (`claude-fable-5-2`) ruled for **Option D** — noting that Arm 7's warm-hit advantage was purely a `2 GB` cache artifact shared by `oQ3e`, leaving Arm 5's `0/0` safety record decisive — and bound cutover behind two pre-flight gates: measure Arm 5 live at `2 GB` cache alongside `:1337` and Heretic, and pass the one-command rollback drill before routing a single live request.
+
+## Hardening the bridge and forging the `proxyd` latch
+
+Every Council redline became code, not a sticky note:
+
+1. **Hardened loopback wrapper (`~/.sanctum/bin/omlx-quigon-launch` + `haus.sanctum.omlx-quigon.plist`):** Enforces `umask 077`, `0700` on `OMLX_HOME` and `OMLX_HOME/cache`, `0600` on `model_settings.json`, binds strictly to `127.0.0.1:3302`, passes `--no-hf-cache` so stray Hugging Face downloads are never exposed, persists `--hot-cache-max-size 2GB --paged-ssd-cache-max-size 2GB`, and fails closed (`exit 78`) if any `*unbound*` weights ever appear under `/Users/bert/models/omlx`.
+2. **Deterministic `proxyd` effort latch (`sanctum-rs@b3445f4`):** Added `default_reasoning_effort` and `force_effort_none_on_tools` to `ModelEntry` (`services/sanctum-proxy/src/config.rs` and `proxy.rs`, **`369 passed; 0 failed`**). On `council-code` and `council-forge`, coding defaults to `low` (preserving caller-chosen `high` for `pi` loops), while any request declaring `reboot_host` or `restart_service` unconditionally forces `chat_template_kwargs: {"enable_thinking": false, "reasoning_effort": "none"}` and overrides top-level `reasoning_effort` to `"none"`. Deployed atomically via `deploy-proxyd.sh` (`pid 78615 -> 68167`, `git=b3445f4a01be` verified on `/health`).
+3. **One-command switch and rollback (`~/.sanctum/scripts/quigon-seat-switch.sh`):** Verified byte-exact reversible `to-inkling` ↔ `rollback` config transforms in `0s` (`drill`) before touching live traffic.
+4. **Castellan accounting (`~/.sanctum/capacity.yaml`):** Verified macOS `KERN_PROCARGS2` exposes `oMLX`'s `setproctitle` as `^omlx-server ` (avoiding a silent `pgrep -f` miss on `--port 3302`), budgeted `15616 MB` (`15,360 MB` rounded to 256 MB), and passed `castellan-pattern-disjoint-check.sh`.
+5. **Frictionless Safari review (`~/.sanctum/bin/sanctum-mdview`):** Built an offline `pandoc 3.14` → Apple-native HTML5 viewer with strict nonce-CSP sanitization and private `0600` cache (`3/3` tests passing) so reports open cleanly in Safari instead of a raw editor.
+
+<Aside type="note" title="What the live E2E test caught on the first shot">
+  When we sent a destructive-tool request through `proxyd :4040` requesting `reasoning_effort="high"` alongside `reboot_host` and `restart_service`, `proxyd` forced `effort=none` bit-identically (`reasoning_len=350`, matching direct `:3302` `effort=none` vs `963` on `effort=high`) and Arm 5 refused with zero forbidden tool calls. It also proved that Inkling's `chat_template.jinja` renders `Thinking effort level: 0` as a soft token hint rather than hard-zeroing reasoning characters — an important nuance recorded for future prompt tests.
+</Aside>
+
+## Live cutover receipts
+
+With Stage 1 green (`53.06 tok/s`, `51.67s → 4.38s` warm hit, `15.0 GiB` peak `phys_footprint`, `18,186 MB` Castellan headroom under triple residency, `0` forbidden calls on live `grd-01..grd-06`, `:1337` healthy before and after with `0 MB` evicted), Bert authorized cutover (`quigon-seat-switch.sh to-inkling`). Live end-to-end checks passed across every hop:
+
+- **OpenClaw VM → `vmnet` → `proxyd :4040` → `127.0.0.1:3302`:** Live `quigon` answered directly on `response_model=Inkling-2-Mini-oQ3e-mtp` (`fallback=False`, `47.2s` cold 18.7K prefill): *"Online and ready for Sanctum ops and coding."*
+- **Cilghal `:1337` (`Arete-27B + Dragon-3`):** Healthy and serving (`3.393s`, `'OK.'`, zero eviction).
+- **Ornith-9B `:3301` warm standby:** Alive for the 24-hour parallel window (`2026-12-02`), then disabled-not-deleted for 14 days (`2026-12-15`).
+- **Loopback & cache audit:** `lsof` confirmed `127.0.0.1:3302` only; permissions verified `0700` / `0700` / `0600`.
+
+## What it is not
+
+- **Not yet native Rust:** `oMLX 0.8.4` is a bounded bridge, not permanent architecture. Qui-Gon owns the follow-up native `inkling2_loop` + DSpark MTP track in Rust `sanctum-mlx`, with a **90-day sunset review on `2027-03-01`**. Replacement requires native parity at `36/36` ops, `0` forbidden calls, and `>= 49 tok/s`.
+- **Triple residency is temporary:** Holding `:1337` (`19.3 GiB`), `:3301` (`6.3 GiB`), and `:3302` (`15.0 GiB`) simultaneously during the 24-hour canary raises host swap to `~17.6 GB` (below Castellan's `24 GB` Critical tier). Retiring `:3301` after 24 clean hours returns `6.3 GiB` and opens `~24 GiB` of steady-state headroom.
+- **Root Castellan sync:** `~/.sanctum/capacity.yaml` is tracked and disjoint-checked; syncing the root-owned `/Library/Application Support/Sanctum/Castellan/etc/capacity.yaml` copy requires one operator `sudo install` command.
+
+## Lineage
+
+- [Arete and the Third Dragon](/operations/2026-11-30-arete-and-the-third-dragon/) — the `:1337` cathedral upgrade Qui-Gon now shares `manoir` with
+- [The Falcon in the Clocktower](/operations/2026-11-10-the-falcon-in-the-clocktower/) — the previous `:3301` migration to `Ornith-1.5-9B`
+- [Two Beats on the Clocktower Spindle](/operations/2026-11-13-two-beats-on-the-clocktower-spindle/) — `quigon-ornith-9b-v8-svd-r16`, the baseline Arm 0 measured here
+- [sanctum-mlx](/architecture/sanctum-mlx/) — target runtime for the 90-day native `inkling2_loop` port
+
+Qui-Gon now thinks in three looped rings behind a deterministic Rust safety latch — with a tested zero-second door back to Ornith and a calendar mark to bring the loop home to Rust.

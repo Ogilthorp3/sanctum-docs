@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-01 — Three Rings and the Safety Latch', slug: 'operations/2026-12-01-three-rings-and-the-safety-latch' },
 								{ label: '2026-11-30 — Twenty Seams Under Pressure', slug: 'operations/2026-11-30-twenty-seams-under-pressure' },
 								{ label: '2026-11-30 — Arete and the Third Dragon', slug: 'operations/2026-11-30-arete-and-the-third-dragon' },
 								{ label: '2026-11-27 — Six Flags and the Reactive Glass', slug: 'operations/2026-11-27-six-flags-and-the-reactive-glass' },
