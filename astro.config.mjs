@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-01 — One Signed Door, Zero Node Grants', slug: 'operations/2026-12-01-one-signed-door-zero-node-grants' },
 								{ label: '2026-12-01 — Three Rings and the Safety Latch', slug: 'operations/2026-12-01-three-rings-and-the-safety-latch' },
 								{ label: '2026-11-30 — Twenty Seams Under Pressure', slug: 'operations/2026-11-30-twenty-seams-under-pressure' },
 								{ label: '2026-11-30 — Arete and the Third Dragon', slug: 'operations/2026-11-30-arete-and-the-third-dragon' },

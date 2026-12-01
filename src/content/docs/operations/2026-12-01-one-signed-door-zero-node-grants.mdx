@@ -1,0 +1,71 @@
+---
+title: "2026-12-01: One Signed Door, Zero Node Grants"
+description: "Moving haus.sanctum.icloud-filer off direct iCloud Drive access onto Sanctum Backup.app --door with atomic RENAME_EXCL moves and kernel Seatbelt confinement, landing the door on the root-owned bundle, and closing the post-reboot Firewalla and 1Password CLI scars."
+heroImage: "./images/hero-2026-12-01-one-signed-door-zero-node-grants.jpg"
+heroPrompt: "Hand-drawn editorial technical pencil, graphite, and charcoal sketch on dark charcoal slate paper, wide 16:9 composition, showing a thick stone security bulkhead dividing an unprivileged workshop from a quiet archive vault. Set into the bulkhead is a single heavy riveted bronze mail-slot door sealed with a circular brass wax-stamp emblem lit by a localized teal-and-amber lantern halo. On the left sit two wooden inbox trays of folded envelopes and a translucent glass mechanical sparrow tapping a brass call-bell without holding a key. Single envelopes glide through the bronze slot into eight carved stone pigeonholes on the right while a separate iron-barred strongroom door stays sealed in deep shadow. Zero text, zero letters, zero logos."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A monochrome graphite-and-charcoal architectural sketch on dark slate paper showing a stone security bulkhead with a single teal-and-amber lit riveted bronze mail-slot door sealed by a blank wax emblem, two inbox trays and a glass mechanical sparrow tapping a brass call-bell without a key on the left, envelopes gliding into eight carved stone pigeonholes on the right, and an iron-barred strongroom door sealed in shadow](./images/hero-2026-12-01-one-signed-door-zero-node-grants.jpg)
+
+A cold boot strips away every polite illusion macOS lets a long-running workstation keep. When `manoir` came back up on macOS `27.2.1` after the afternoon reboot, seventy-five snapshot ports bound cleanly and [Qui-Gon](/agents/quigon/) settled onto `:3302`. One daemon did not. `haus.sanctum.icloud-filer` — a plain Node.js script watching `_Inbox` and `Downloads` inside iCloud Drive — had already logged `6,714` `fs.watch` `EINTR` restarts before the reboot, and now macOS TCC returned `EPERM` on its first `readdirSync`.
+
+Two paths sat on the table. Hand Full Disk Access back to Node.js, or pull the daemon behind the single signed door the haus already trusts. Bert did not hesitate. *"Let's migrate to SanctumBackup, that's the point of only having minimal TCC."*
+
+## Why Node lost its key
+
+Every extra binary holding macOS Full Disk Access widens the blast radius of a single dependency update or stray shell flag. The earlier [TCC Identity Anchors](/architecture/tcc-identity-anchors/) doctrine stopped permission churn by anchoring grants to stable Developer ID identities. The second half of that discipline is simpler: refuse grants to runtimes that do not need them.
+
+We weighed bundling a pinned Node.js interpreter as a child mode inside `Sanctum Backup.app`. We killed the idea on the spot. Pinning a `111 MB` JavaScript runtime inside a Full Disk Access bundle breaks on every Node security release and hands an entire script engine the bundle's entitlement surface.
+
+The right boundary already existed in `Ogilthorp3/sanctum-backup-app`. `Sanctum Backup.app --door` is a small C daemon serving a local Unix socket (`door.sock`) under a mandatory macOS kernel Seatbelt profile with `(deny network*)`, one bearer token per root, and append-only JSONL audit logging so every single read, listing, and rename leaves an explicit receipt on disk. Instead of giving Node a key to the strongroom, we cut a narrow mail slot into the bulkhead.
+
+## One root, eight trees, one atomic move
+
+On branch `feat/icloud-filer-door` (`PR #6`, commit `9d03ad4`), we extended `Sanctum Backup.app --door` with a third root — `icloud-filer`, mapped to `~/Library/Mobile Documents/com~apple~CloudDocs` — and one new verb, `POST /v1/move`.
+
+Three gates guard every call:
+
+| Enforcement Layer | What `icloud-filer` Can Do | What Stays Refused |
+| :--- | :--- | :--- |
+| **Door Token & ACL** (`launcher/allow.c`, `launcher/door.c`) | `/v1/list` and `/v1/read` strictly under `_Inbox` and `Downloads`; `/v1/mkdir` and `/v1/move` destination under the 8 filing trees (`Finance`, `Health`, `Real-Estate`, `Companies`, `Family`, `Legal`, `_Archive`, `_Inbox/unclassified`) | `/v1/write` (`403 forbidden_op`); reading or listing `Finance`, `Sanctum`, `Documents`, `Backups` (`403 forbidden_path`); moving out of `_Inbox/unclassified`; cross-root tokens (`403 forbidden_root`); `finance` calling `/v1/move` (`403 forbidden_op`) |
+| **Atomic Move Primitive** (`do_move`) | `walk(..., O_NOFOLLOW)` on both source and destination, `S_ISREG` regular-file check, macOS `renameatx_np(..., RENAME_EXCL)` (`409 exists` on collision), JSONL audit entry in `door-access.jsonl` | Symlinks, directories, parent traversal, overwrite races, and silent clobbers |
+| **Kernel Seatbelt** (`door/seatbelt.sb`, embedded `door_seatbelt.h`) | Read-only `(literal (param "ICLOUD_ROOT"))` plus explicit `(subpath ...)` read/write grants for the 8 filing folders and `Sanctum` | Sibling `Documents`, `Backups`, and `.Trash` denied by the macOS kernel for both reads and writes; `(deny network*)` holds TCP and UDP closed |
+
+Writing the kernel Seatbelt test (`tests/seatbelt_main.c`) caught a real harness trap on the first shot. Placing the fixture under `/tmp` resolved to `/private/tmp`, where `door/seatbelt.sb` permits read-only access — so our probe read sibling `Documents/secret` when it should have failed. Moving the fixture outside `/private` under `build/obj/sb-XXXXXX` fixed the blind spot. Under live macOS Seatbelt, the kernel now blocks reads and writes on `Documents` plus `mkdir` on `Backups`, while permitting `_Inbox/drop.pdf -> Finance/filed.pdf` via `renameatx_np` and creating an absent `Legal` root.
+
+With `/Volumes/Ark` unlocked, `make test-live` cleared every gate. Every suite went green: `epoch_fixture.sh`, `18` new `icloud-filer` jail tests in `door_test.py`, `pin_test.py`, `kiwix-check`, `kiwix_test.py --live`, `req-check`, `seatbelt-check`, `resp-check`, `rclone_space_live.py`, `epoch_live.sh`, and zero leaked test symbols in `prod_main.o`.
+
+## Teaching the daemon to knock
+
+Inside `Ogilthorp3/icloud-organizer` (`26cf6fd`), we stripped every direct iCloud Drive filesystem call out of the live daemon:
+
+- **Zero-dependency door client (`src/lib/door-client.ts`):** Speaks HTTP/1.1 over `door.sock` for `/health`, `/v1/list`, `/v1/stat`, `/v1/read`, `/v1/mkdir`, and `/v1/move`, authenticated by the `0600` bearer token at `~/Library/Application Support/Sanctum Backup/door/tokens/icloud-filer`.
+- **Stable polling loop (`src/lib/door-poller.ts`, `src/daemon.ts`):** Replaces `fs.watch` — ending the `EINTR` loop — with a 5-second recursive poll over `_Inbox` and `Downloads`, requiring two matching size readings before moving a file. Unmatched PDFs and `.docx` files up to `32 MiB` stream bytes through `/v1/read` into a hardened `execFileSync` classifier (`classifyByContentBytes`, retiring `execSync` shell interpolation). Large media moves in `O(1)` metadata time without crossing the socket, and `409 exists` collisions step cleanly to `-2`, `-3`, and upward.
+- **End-to-end proof (`src/test/door-daemon.test.ts`):** Spawns the real compiled `SanctumBackup-test` C binary across stability gating, rule routing, collision suffixing, content classification, and `403` refusals. All **111/111** tests pass.
+
+<Aside type="note" title="Two reboot scars closed in the same sweep">
+  The reboot exposed two unrelated cracks we fixed before closing the ledger. First, `/Volumes/SanctumVault/secrets/firewalla-bridge-token` came back `0600`, locking `haus.sanctum.force-flow` out of group reads (`0640 bert:sanctum`); we hardened `sanctum-secrets-perms.sh`, `vault-armor-post-unlock.sh`, and `post-reboot-verify.sh` (`~/.sanctum@e0189ed`) and restored `enforcement_ready=true` across all 17 household devices. Second, when the operator ran `secret-rotator/sync.py reconcile` after 1Password auto-updated (`8.12.48`), `op vault list` opened `/dev/tty` inside a captured subprocess to ask `[Y/n]` and hung for 90 seconds before crashing. Worse, `cmd_reconcile` could advance `secrets-sync-sops-fp.json` whenever a Keychain heal succeeded despite uninspected 1Password items. Detaching `/dev/tty` (`stdin=DEVNULL`, `start_new_session=True`), catching `TimeoutExpired`, and guarding the reconciled fingerprint (`~/.sanctum@5540096`, `14/14` pytest) turned a 90-second crash into a `0.79 s` fail-fast diagnostic.
+</Aside>
+
+## Live receipts and the door that stayed shut
+
+We signed `Sanctum Backup.app` with Developer ID `GJ994MN2YF`, hardened runtime, and the live team designated requirement (`codesign -v --strict -R` clean, launcher SHA-256 `3def25b62e056ee773967c143fbfc30b2c8a76dbfa4ed7936af23d8a08d82e8e`, all 9 `libexec/` pins verified). One operator `sudo install-root.sh --apply` staged the root-owned bundle at `/Library/Application Support/Sanctum/Backup/`. We backed up the interim door plist to `~/Backups/sanctum-backup-1.0/plist-before-switch/` and switched `haus.sanctum.backup.door` onto the tracked `--door` plist (`~/.sanctum@7189480`).
+
+Five seconds later, the live `haus.sanctum.icloud-filer` process (PID `65737`) locked onto the root-owned door (PID `75879`) with zero restart needed. Every check turned green:
+
+- **All 9 live door ACL checks passed:** `finance` list (`7` entries), `sanctum` stat (`dir`), and `icloud-filer` list on `_Inbox` and `Downloads` returned `200`. `icloud-filer` reads on `Finance` and `Documents`, `icloud-filer` `/v1/write`, `finance` `/v1/move`, and cross-token calls all returned `403`.
+- **Narrowed `mach-lookup` proven live:** `com.apple.sandbox.reporting` logged zero `SanctumBackup` Seatbelt denials on macOS `27.2.1`, closing the open door-cutover prerequisite in `docs/operations.md`.
+- **Audit trail and host verdict:** `door-access.jsonl` records every `icloud-filer` poll, `~/.openclaw/logs/icloud-filer.err` has stayed silent since cutover, and `post-reboot-verify.sh` returns **`VERDICT: PRISTINE (0 hard failures)`**.
+
+All four launchd jobs (`haus.sanctum.backup`, `haus.sanctum.backup-canary`, `haus.sanctum.kiwix-serve`, and `haus.sanctum.backup.door`) now run on one root-owned signed bundle. After one nightly backup clears on it, the interim user-owned copy can retire. Once 1Password Desktop CLI integration is re-enabled after the `8.12.48` update, one `sync.py reconcile` closes the pending last-tier backup.
+
+## Lineage
+
+- [TCC Identity Anchors](/architecture/tcc-identity-anchors/) — the signing-identity discipline that keeps macOS permission ledgers stable
+- [Three Rings and the Safety Latch](/operations/2026-12-01-three-rings-and-the-safety-latch/) — the same day's Qui-Gon cutover on `manoir`
+- [A Hundred Seams and One Closed Door](/operations/2026-11-20-a-hundred-seams-and-one-closed-door/) — the security-hardening discipline this door migration extends
+- [Backup and Restore](/operations/backup-restore/) — the restic, Ark, and off-box backup architecture anchored behind `Sanctum Backup.app`
+
+One signed bronze slot in the bulkhead. Zero keys handed to Node.js. And the strongroom doors behind it never had to open.
