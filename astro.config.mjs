@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-01 — The Name on the Door', slug: 'operations/2026-12-01-the-name-on-the-door' },
 								{ label: '2026-12-01 — The Quiet Archiver and Sixty-One Green Sectors', slug: 'operations/2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors' },
 								{ label: '2026-12-01 — One Signed Door, Zero Node Grants', slug: 'operations/2026-12-01-one-signed-door-zero-node-grants' },
 								{ label: '2026-12-01 — Three Rings and the Safety Latch', slug: 'operations/2026-12-01-three-rings-and-the-safety-latch' },
