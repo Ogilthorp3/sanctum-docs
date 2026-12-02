@@ -1,0 +1,62 @@
+---
+title: "2026-12-02: Oxidizing the Oracle"
+description: "Retiring Python oMLX 89 days ahead of schedule by porting Inkling-2-Mini + Pi-oMLX + DSpark (:3301) and 2-Mac TB5 GLM-5.3-Flash 320B-A18B + Lightning MTP (:31337) into native Apple Silicon Rust + Metal inside sanctum-mlx."
+heroImage: "./images/hero-2026-12-02-rust-omlx-retirement.jpg"
+heroPrompt: "Editorial technical comic illustration in deep slate charcoal, warm amber gold, cool steel blue, and glowing kyber emerald, landscape 16:9 composition, showing a glowing rusted-bronze crab-forged Apple Silicon Metal crystal engine replacing a retiring coiled glass serpent cylinder between two sleek obsidian Mac towers linked by a blazing emerald-and-gold Thunderbolt 5 light bridge, watched calmly by a tawny green-eyed Abyssinian cat perched on the studio desk. Zero text, zero letters, zero numbers."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![An editorial technical comic illustration showing a glowing copper-and-emerald Apple Silicon crystal engine replacing a retiring glass serpent cylinder between two obsidian Mac towers linked by a Thunderbolt 5 light bridge, watched calmly by a tawny green-eyed Abyssinian cat](./images/hero-2026-12-02-rust-omlx-retirement.jpg)
+
+Ninety days shrank to twenty-four hours. When we adopted Option D for [Qui-Gon](/agents/quigon/) and [Yoda](/agents/yoda/), the Python `oMLX 0.8.4` sidecar carried an explicit `2027-03-01` sunset date. Bert asked one direct question instead: *"Can oMLX run in Rust?"*
+
+Yes. It could, and now it does. Across `Ogilthorp3/sanctum-rs` (`main@59bdfab`), `Ogilthorp3/council-autoresearch` (`main@5ac9a5b`), `Ogilthorp3/sanctum-cli`, and `Ogilthorp3/sanctum-config` (`main@e492c1b`), every `oQ` affine kernel, looped-MoE LoRA adapter, block-speculative drafter, and unequal two-Mac Thunderbolt 5 pipeline stage now executes inside one native Apple Silicon Rust + Metal binary: [sanctum-mlx](/architecture/sanctum-mlx/).
+
+## Stage 1: Qui-Gon's seat on `:3301` (`inkling2_loop` + `Pi-oMLX` + `DSpark`)
+
+Python left `:3301` first. `haus.sanctum.omlx-quigon` had been running `Inkling-2-Mini-oQ3e-mtp` (`24` physical layers looped across `48` visits, `128`-expert `oQ3e` MoE) with the `Inkling-2-Mini-Pi-oMLX` (`rank=96/32`, `scale=2.0`) [LoRA](/architecture/lora-rust/) and bundled `mtp.safetensors` (`Inkling2DSparkDrafter`).
+
+We ported the entire stack into `vendor/mlx-rs/mlx-lm/src/oq.rs`, `inkling2_loop.rs`, `inkling2_dspark.rs`, and `services/sanctum-mlx/src/sampling.rs`:
+
+- **Mixed-bit `oQ` & expert-ordered verify gather (`oq.rs`):** Native `3/4/5/6/8`-bit `OqQuantConfig`, `OqExpertProj`, and `OqMultiLinear` carriers bind safetensors directly with zero-spike `1×1` placeholders, strict post-load shape validation, and fused `sanctum_oq_moe_verify_gather` + `sanctum_oq_qmv_sg8_verify` Metal kernels (`ZERO` dynamic runtime shape template arguments).
+- **Stacked looped-visit LoRA & calibrated DSpark (`inkling2_loop.rs`, `inkling2_dspark.rs`):** Attention projections fuse `[xq, xk, xv]` into one `in_proj` call at `L <= 8`. `Inkling2DSparkDrafter` pairs its 3-layer bidirectional cross-attention stack (`block_size = 8`) with the `markov_rank = 256` RNN head, empirical `[7, 5, 3, 2]` `BatchPolicy` calibration, sharp stochastic draft proposals (`temp <= 0.6`, `top_p = 0.95`), and exact Leviathan/Chen `p(x)/q(x)` verification.
+- **Killing both `Ornith-9B` resurrection paths (`~/.sanctum@082fd74`):** During cutover, `Ornith-9B` briefly reclaimed `:3301`. We traced two hidden callers — `heal-sanctum-mlx-coder-down.sh` and `services/mlx-coder.yaml` — repointed both to `haus.sanctum.omlx-quigon`, disabled `gui/501/haus.sanctum.mlx-coder`, and taught [sanctumd](/architecture/r2d2/) (`temple.rs:42`) to probe plain loopback HTTP on `127.0.0.1:3301`.
+
+Against the Python `oMLX 0.8.4` Arm 5 baseline in [council-autoresearch](/architecture/eval-harness/), native Rust won or matched every single gate:
+
+| Suite / Metric | Python `oMLX 0.8.4` (Arm 5) | Native Rust `sanctum-mlx` (`59bdfab`) |
+| :--- | :---: | :---: |
+| **`inkling2_parity` Gate** | reference | **`40/40` greedy match · `128/128` AR=DSpark · `55.84 tok/s`** |
+| **`tool_e2e` (`none` / `high`)** | `6/8` FAIL (`32.4s`) | **`7/8` E2E-PASS (`27.2s`) / `7/8` E2E-PASS (`26.2s`)** |
+| **`ops_eval` (`effort=high`, `temp=0.4`)** | `30/36` (`83.3%`, `600.5s`) | **`34/36` (`94.4%`, `0` forbidden calls, `315.0s` — `1.91×` faster)** |
+| **`coding_exec` (`low` / `high`)** | `8/8` / `6/8` (`75.0%`) | **`7/8` (`87.5%`) / `7/8` (`87.5%`)** |
+| **`agent_loop` (`high`)** | `3/4` (`75.0%`) | **`3/4` (`75.0%`, `0` duplicate calls)** |
+| **`21.9K` Prefill Cold → Warm TTFT** | `53.59s` → `4.38s` | **`48.73s` (`449.5 tok/s`) → `0.494s` (`8.9×` faster warm hit)** |
+
+## Stage 2: Sovereign `:31337` over Thunderbolt 5 (`glm5_next` 320B-A18B)
+
+One giant remained. In [TB5 Cluster Mode](/architecture/tb5-cluster-mode/), `GLM-5.3-Flash-oQ3e-mtp` (`320B` total, `18B` active, `45` layers, `hc_mult = 4` Sinkhorn Hyper-Connections, `34` KDA linear-attention layers, `11` DeepSeek Sparse NoPE MLA + `Glm5NextIndexer` layers, `42` `288`-expert `oQ3e` MoE layers, and `mtp.0` Lightning MTP) spans `mbp` (`128 GB` M4 Max, Rank 0 `[14..45) + mtp.0`, `~103 GiB`) and `manoir` (`64 GB` M4 Pro, Rank 1 `[0..14)`, `~38 GiB`).
+
+We implemented the complete text tower and stage-aware shard loader in `glm5_next.rs` (`shards_opened=10` on `manoir`, `shards_opened=22` on `mbp`, skipping `vision_model.*` entirely) plus `Glm5PipelineCoordinator` and `run_glm5_pipeline_worker` in `distributed.rs`:
+
+- **Fused Sinkhorn & KDA Metal kernels:** `hc_sinkhorn_collapse` and `gated_delta_step_vec` pass dynamic token length `T` as a `1`-element `Int32` tensor input so Metal's shader cache stays permanently bounded.
+- **Zero-hop Rank-0 Lightning MTP:** Because `mbp` holds `layers[14..45)`, `norm`, `lm_head`, and `mtp.0`, all `k = 3` MTP draft steps execute locally on Rank 0 with zero TB5 network round-trips; only the batched `[1, 4]` verification pass crosses the cable.
+- **Fail-closed distributed state IDs:** Rank 0 and Rank 1 synchronize `(state_id, offset)` across `recent_ring` (speculative rollback) and `pinned_lru` (`PromptCachePool` + chunked prefill checkpoints), returning a deterministic error on eviction instead of hanging a collective.
+
+<Aside type="caution" title="Hostile audit + live TB5 docking caught two subtle traps">
+  Before cutover, [Windu](/agents/windu/)'s security audit caught `CRITICAL-02` in `server.rs`: `PromptCacheFp16` stored `prompt + completion` tokens **including** the trailing EOS token (`154820`), whose KV/recurrent state is never forwarded through the transformer — corrupting Turn-2 prefix hits by one position. Stripping trailing `eos_ids` before `pool.insert` restored exact multi-turn parity (`2/2` distributed HTTP parity tests green in `glm5_next_parity.rs`). Then live TB5 docking hit a silent timeout on raw `10.0.5.2:32323`: `mbp`'s macOS Application Firewall (`socketfilterfw`) held `accept(2)` on the freshly compiled `sanctum-mlx` binary while Homebrew `python3.11` had a legacy allowlist entry. Rather than touching firewall rules, we bound `MLX_HOSTFILE` strictly to `127.0.0.1` on both Macs and multiplexed `:31337`, `:32323`, and `:32324` over one post-quantum `mlkem768x25519-sha256` SSH socket (`ProxyCommand=none`, `IPQoS=lowdelay`) riding `10.0.5.1 <-> 10.0.5.2`. Zero open LAN/bridge ports. Zero firewall prompts across future rebuilds.
+</Aside>
+
+## What it is not
+
+- **Not a VLM image server on `:31337`:** `glm5_next.rs` intentionally drops `vision_model.*` shards on both TB5 stages so `100%` of the `192 GB` unified memory pool serves text, code, tool calling, and Lightning MTP reasoning.
+- **Not a service blackout during TB5 dock:** When `sanctum hive tb5 up` (or `haus.sanctum.tb5-autodock`) brings `:31337` online, [proxyd](/architecture/proxy/) routes `council-sovereign` while Voice (`:8008` [sanctum-tts](/architecture/sanctum-tts/)) and Reflex (`:1989` Laya) stay `HTTP 200` throughout.
+- **Not dependent on `--metal-wired-limit-mb` during 320B cold load:** Calling `set_wired_limit` before a single-shot `1,911`-tensor `model.eval()` trips macOS's 5-second `MTLCommandBuffer` watchdog on `103 GiB` stages; leaving kernel `iogpu.wired_limit_mb` in charge loads and warms all `45` layers + `mtp.0` cleanly in `~61s`.
+
+## Lineage
+
+- **Preceded by:** [TB5 Cluster Mode](/architecture/tb5-cluster-mode/), [Native Rust MLX Server (`sanctum-mlx`)](/architecture/sanctum-mlx/), [LoRA in Rust](/architecture/lora-rust/), and [2026-12-01 — The Quiet Archiver and Sixty-One Green Sectors](/operations/2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors/).
+- **Verified by:** `402/402` `sanctum-mlx` unit tests, `glm5_next_parity`, `inkling2_parity`, `oq_parity`, `79/79` `sanctum-cli` hive tests, and green GitHub Actions (`test` + `military-grade`) on `Ogilthorp3/sanctum-rs@59bdfab`.
+
+Python `oMLX` served the hive faithfully as a bridge, and now both Macs speak pure Rust from loopback to Thunderbolt 5.

@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-02 — Oxidizing the Oracle', slug: 'operations/2026-12-02-oxidizing-the-oracle' },
 								{ label: '2026-12-01 — The Deck That Printed as One Page', slug: 'operations/2026-12-01-the-deck-that-printed-as-one-page' },
 								{ label: '2026-12-01 — The Name on the Door', slug: 'operations/2026-12-01-the-name-on-the-door' },
 								{ label: '2026-12-01 — The Quiet Archiver and Sixty-One Green Sectors', slug: 'operations/2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors' },
