@@ -14,13 +14,13 @@
  *   the public sanctum.run Hive counter.
  */
 
-const LATEST_VERSION = "1.0.13";
+const LATEST_VERSION = "1.0.14";
 const MIN_SUPPORTED_VERSION = "1.0.0";
 const RELEASE_URL = "https://github.com/Ogilthorp3/sanctum-cli/releases/latest";
 const SOURCE_URL = "https://github.com/Ogilthorp3/sanctum-docs/tree/main/workers/hive-pulse";
-const RUST_TAG = "rust-v1.0.5";
-const RUST_URL = "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.5/sanctum-rust-suite-arm64.tar.gz";
-const RUST_SHA256 = "9e2e1ae5c2a5e2134ee452949db9df345b01df41a396f944e1397612658cb27b";
+const RUST_TAG = "rust-v1.0.6";
+const RUST_URL = "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.6/sanctum-rust-suite-arm64.tar.gz";
+const RUST_SHA256 = "3df15362340ff8a6ab1881cec1a0aee94b6e720623e60de0fb15bf169ed18a4a";
 const RUST_SERVICES_COUNT = 32;
 const DRAGON_TAG = "dragon-3";
 const DRAGON_ADAPTER = "arete-dragon3-e01c1e96e728";

@@ -359,17 +359,17 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   );
   assert.equal(badVerify.status, 404);
 
-  // Version check reports 1.0.13
+  // Version check reports 1.0.14
   const latestRes = await handleLatestJson(
-    new Request("https://hive.sanctum.run/latest.json?v=1.0.13&os=macos"),
+    new Request("https://hive.sanctum.run/latest.json?v=1.0.14&os=macos"),
     env,
     null,
     t0
   );
   assert.equal(latestRes.status, 200);
   const latestData = await latestRes.json();
-  assert.equal(latestData.latest_version, "1.0.13");
-  assert.equal(latestData.rust_tag, "rust-v1.0.5");
+  assert.equal(latestData.latest_version, "1.0.14");
+  assert.equal(latestData.rust_tag, "rust-v1.0.6");
   assert.equal(latestData.dragon_tag, "dragon-3");
   assert.equal(latestData.dragon_adapter, "arete-dragon3-e01c1e96e728");
 
@@ -377,8 +377,8 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   const aRes = await handleAnalytics(env, t0 + 7200_000);
   assert.equal(aRes.status, 200);
   const analytics = await aRes.json();
-  assert.equal(analytics.latest_version, "1.0.13");
-  assert.equal(analytics.rust_tag, "rust-v1.0.5");
+  assert.equal(analytics.latest_version, "1.0.14");
+  assert.equal(analytics.rust_tag, "rust-v1.0.6");
   assert.equal(analytics.rust_services, 32);
   assert.equal(analytics.total_nodes, 3);
   assert.equal(analytics.milestones.seed_zero.nodes, 1);
