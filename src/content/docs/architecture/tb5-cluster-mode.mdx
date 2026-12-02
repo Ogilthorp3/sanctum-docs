@@ -47,13 +47,22 @@ Thunderbolt 5 networking (`bridge0`, `80 Gb/s`) supports two native MLX collecti
 Loading 135 GB of weights while Yoda still pins 20 GB of wired Metal buffers — or while Castellan's 2-second P0 rescue loop, Watchdog, or a GitHub Actions `sanctum-rs` Metal CI build reclaims RAM mid-session — invites swap thrashing or macOS Jetsam. `sanctum hive tb5 up` enforces a four-layer, deadman-safe **TB5 Park Lease**:
 
 1. **Active CI build preflight (`--wait-ci`):** Before parking Yoda, `tb5 up` scans for active `air-lld` / `Metal.xctoolchain` / `cargo ... -p sanctum-mlx` builds and waits cleanly (default `120 s`; override with `--ignore-ci`).
-2. **Zero-race `0600` pre-park lease + confirmed unload:** Writes `~/.sanctum/state/tb5-cluster.json` (`0600`, `active: true`, live `pid`, `parked_services`) *before* calling `launchctl bootout` on `haus.sanctum.mlx`, `haus.sanctum.mlx-coder`, `haus.sanctum.tts`, and `actions.runner.Ogilthorp3-sanctum-rs.manoir`, then polls `launchctl print` until Yoda finishes releasing wired GPU memory before `oMLX` allocates a single byte.
-3. **Fail-closed guardian suppression:** Castellan (`sanctum-castellan`, 2-second P0 loop), `cathedral-supervision-check.sh` (60-second self-heal), and `heal_launchagent.sh` (`sanctum-watchdog`) all verify the lease fail-closed (`O_NOFOLLOW`, `0600`, `mtime <= 6 h`, live `kill(pid, 0)`) and skip rescue without consuming Castellan's 30-minute rate limit. The instant TB5 exits or crashes (`pid` dies), Castellan resumes 2-second P0 rescue automatically.
-4. **Deadman restore & firewall diagnostics:** On launch failure or `sanctum hive tb5 down`, all distributed ranks stop cleanly, the lease clears, and every parked LaunchAgent wakes back to warm readiness. `sanctum hive tb5 status --probe-tcp` tests **bidirectional** TB5 TCP using each Mac's real MLX runtime binary and prints the exact `socketfilterfw` allowlist command when macOS Application Firewall blocks inbound sockets.
+2. **Zero-race `0600` pre-park lease + confirmed unload:** Acquires `tb5-cluster.lock`, writes `~/.sanctum/state/tb5-cluster.json` (`0600`, `active: true`, `phase: "booting"`, live `pid`, and only currently-loaded `parked_services`) *before* calling `launchctl bootout` on `haus.sanctum.mlx`, `haus.sanctum.omlx-quigon`, `haus.sanctum.tts`, `haus.sanctum.laya`, and `actions.runner.Ogilthorp3-sanctum-rs.manoir`, then polls `launchctl print` until Yoda and Qui-Gon finish releasing wired GPU memory before `oMLX` allocates a single byte.
+3. **Fail-closed guardian & Kyber Watchdog awareness:** Castellan (`sanctum-castellan`, 2-second P0 loop), `cathedral-supervision-check.sh` (60-second self-heal), `heal_launchagent.sh`, and `sanctum-watchdog` (`sanctumd`) all verify the lease fail-closed (`O_NOFOLLOW`, `0600`, `mtime <= 6 h`, live `kill(pid, 0)`). `sanctumd` live-probes loopback `http://127.0.0.1:31337/v1/models` (no redirects, no proxy) and keeps Kyber SwiftBar and The Holocron **Kyber Green** while parked seats are superseded by the 320B Sovereign Oracle — failing closed the instant the cluster PID exits or `:31337` stops serving.
+4. **Deadman restore & firewall diagnostics:** On launch failure, cable unplug, or `sanctum hive tb5 down`, local worker processes are reaped first so wired Metal RAM frees cleanly, the lease clears, every parked LaunchAgent wakes back to warm readiness, and remote peer cleanup runs with strict 8-second SSH bounds. `sanctum hive tb5 status --probe-tcp` tests **bidirectional** TB5 TCP using each Mac's real MLX runtime binary and prints the exact `socketfilterfw` allowlist command when macOS Application Firewall blocks inbound sockets.
+
+## TB5 Auto-Dock (`haus.sanctum.tb5-autodock`)
+
+Plug the Thunderbolt 5 cable between the 128 GB MacBook Pro and 64 GB Mac mini and the 192 GB Sovereign Oracle comes online hands-free via the `haus.sanctum.tb5-autodock` LaunchAgent (`sanctum hive tb5 auto`):
+
+- **Safe automatic trigger:** Watches `bridge0` (`10.0.5.1 <-> 10.0.5.2`) every 5 seconds. After a 15-second debounce (`3 × 5 s`) confirming the MBP is on **AC power**, **awake** (`IOPMrootDomain` Current State `>= 4`), **GPU-idle** (no training, ComfyUI, LM Studio, or heavy wired/compressed RAM pressure), and no local Metal CI build is running, Auto-Dock boots `GLM-5.3-Flash-oQ3e-mtp` on **`:31337`** (ELEET).
+- **Zero-timeout docked sessions:** Refreshes the `tb5-cluster.json` lease heartbeat every 5 minutes while `:31337/v1/models` is healthy so Castellan's 6-hour stale-lease TTL never expires during all-day docked sessions, without spamming MBP `sshd`.
+- **Instant cable-pull deadman:** Unplugging the TB5 cable (or cluster PID exit) triggers immediate local worker reap and wakes Arete, Qui-Gon, TTS, and Laya within seconds. Two consecutive endpoint misses (e.g. MBP lid close) likewise restore local seats and enter a 5-minute cooldown.
+- **Operator-first manual latch:** Running `sanctum hive tb5 down` while docked latches `paused_until_undock`, keeping Auto-Dock out of your way until you physically unplug and replug the cable (or run `sanctum hive tb5 auto resume`).
 
 ## Flagship 320B engine (`--engine omlx` + Lightning MTP)
 
-For heterogeneous pairs running frontier MoE checkpoints (`320B-A18B`), `--engine omlx` promotes the **largest-RAM Mac** (128 GB M4 Max) to Rank 0 coordinator, stages only each rank's required safetensors shards, arms **Lightning MTP** speculative drafting on Rank 0 (`depth=3`, replayed across worker ranks), and exposes an authenticated local loopback tunnel on `http://127.0.0.1:1340/v1`.
+For heterogeneous pairs running frontier MoE checkpoints (`320B-A18B`), `--engine omlx` promotes the **largest-RAM Mac** (128 GB M4 Max) to Rank 0 coordinator, stages only each rank's required safetensors shards in `~/.sanctum/run/tb5` (`0700`/`0600`), arms **Lightning MTP** speculative drafting on Rank 0 (`depth=3`, replayed across worker ranks), and exposes an authenticated local loopback tunnel on `http://127.0.0.1:31337/v1`.
 
 Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.3-Flash-oQ3e-mtp`, 320B-A18B, 3.69 bpw, zero LoRA, **28.3–29.0 s** cold boot, **zero swap growth on `manoir`** with Castellan TB5 Park Lease active) against single-node Dragon (`Qwen3.8-27B + Dragon-2 LoRA`, M4 Pro 64 GB, DFlash-2 tuned to `bs=4` at `13.88 tok/s` pure decode) and the smaller `oQ2.5e` quant (`2.5 bpw`, `118.5 GiB`):
 
@@ -68,16 +77,16 @@ Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.
 
 ### Zero-cloud `council-sovereign` routing in `proxyd`
 
-`proxyd` exposes the docked 320B cluster as the role-named **`council-sovereign`** seat (`http://127.0.0.1:1340`) and `sanctum-code` probes it as **`tb5_sovereign`**:
+`proxyd` exposes the docked 320B cluster as the role-named **`council-sovereign`** seat (`http://127.0.0.1:31337`) and `sanctum-code` probes it as **`tb5_sovereign`**:
 
-- **Strict local-only failover when undocked:** If `:1340` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`) — confidential traffic never escapes to cloud APIs.
-- **Zero-downtime Council upgrade while parked:** When `sanctum hive tb5 up --engine omlx` parks `:1337`, `council-mlx` and `council-local-think` automatically route through `council-sovereign` (`:1340`) until `sanctum hive tb5 down` wakes Dragon back up.
+- **Strict local-only failover when undocked:** If `:31337` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`) — confidential traffic never escapes to cloud APIs.
+- **Zero-downtime Council upgrade while parked:** When `sanctum hive tb5 up --engine omlx` (or Auto-Dock) parks `:1337`, `council-mlx` and `council-local-think` automatically route through `council-sovereign` (`:31337`) until `sanctum hive tb5 down` (or cable unplug) wakes Arete back up.
 
 ### Dragon autoresearch & Dragon-3 distillation (`council-autoresearch/rl/`)
 
 The `rl/` training harness integrates TB5 Sovereign 320B judging and offline teacher distillation through `rl/tb5_sovereign.py` without touching the sealed `campaign/haus_dragon/` campaign:
 
-- **Phase-separated GPU lifecycle (`tb5_sovereign_session`):** Reuses an already-live `:1340` cluster or automatically runs `sanctum hive tb5 up --engine omlx` for the judging/distillation phase and `sanctum hive tb5 down` immediately after so the 128 GB MacBook Pro GPU is 100% free for LoRA training and Yoda wakes cleanly.
+- **Phase-separated GPU lifecycle (`tb5_sovereign_session`):** Reuses an already-live `:31337` cluster or automatically runs `sanctum hive tb5 up --engine omlx` for the judging/distillation phase and `sanctum hive tb5 down` immediately after so the 128 GB MacBook Pro GPU is 100% free for LoRA training and Yoda wakes cleanly.
 - **GLM-5.3 thinking safety:** Direct judging (`--judge-mode direct`) uses `/v1/completions` with `<|assistant|><think></think>` prefill (~24 tok/s, `5.24 s` p50/verdict); semantic pairwise & teacher distillation (`--judge-mode reasoning`) send `reasoning_effort="low"` with a `max_tokens >= 1024` floor so verdicts never truncate mid-thought.
 - **Verified 39-prompt Dragon-3 sovereign trial (`GLM-5.3-Flash-oQ3e-mtp`, all 8 seats, zero eval overlap):** **39/39 accepted (`100.0%` yield**, `37/39` attempt-1, `0` rejected, `311.6 s`), scored **39/39** by 320B Voice-Judge at **`8.334 / 10` mean** (**`8.667 / 10` median**, `31/39` ≥ 8.0, `6/39` ≥ 9.0, `209.4 s`, **-348 MiB net swap delta on `manoir`**).
 - **Full 500-prompt Dragon-3 run + prompt-cache cap (`sanctum-cli@5bb9551`, 2026-11-29/30):** Extended to **500/500 clean SFT rows (`100%` accepted)** and **500/500 Voice-Judge scores (`8.219 / 10` mean, `8.667 / 10` median, `363/500 ≥ 7.8`, `0` judge errors)** at `$0`. Caught and fixed a `+13.1 GiB` unbounded oMLX prompt-cache leak during long multi-agent runs by draining `haus.sanctum.laya` and capping oMLX to `prompt_cache_size=1`, `prompt_cache_bytes=256 MiB`, `prompt_cache_ssd=false`, `decode_concurrency=1`, holding cache flat at `108.5 MB` (`mbp`) / `51.0 MB` (`manoir`) across 355 consecutive requests. See [Arete and the Third Dragon](/operations/2026-11-30-arete-and-the-third-dragon/).
@@ -103,16 +112,21 @@ sanctum hive tb5 status --probe-tcp
 # 2. Prove live 2-Mac GPU all_sum latency and 64 MB bulk bandwidth across Thunderbolt 5
 sanctum hive tb5 bench
 
-# 3. Boot 320B GLM-5.3-Flash + Lightning MTP across 192 GB TB5 (one command, exposes :1340)
+# 3. Boot 320B GLM-5.3-Flash + Lightning MTP across 192 GB TB5 (one command, exposes :31337)
 sanctum hive tb5 up --engine omlx
 
-# 4. Preview mlx-lm asymmetric pipeline launch without touching Yoda
+# 4. Enable hands-free TB5 Auto-Dock (auto-boots :31337 on cable plug-in + AC + GPU idle)
+sanctum hive tb5 auto on
+sanctum hive tb5 auto status
+sanctum hive tb5 auto off --stop
+
+# 5. Preview mlx-lm asymmetric pipeline launch without touching Yoda
 sanctum hive tb5 up --model mlx-community/Qwen3-235B-A22B-4bit --dry-run
 
-# 5. Force 50/50 tensor-parallel speed (~819 GB/s combined) for 70B–123B models
+# 6. Force 50/50 tensor-parallel speed (~819 GB/s combined) for 70B–123B models
 sanctum hive tb5 up --model mlx-community/Mistral-Large-Instruct-2411-4bit --mode tensor
 
-# 6. Tear down the 192 GB cluster, remove temp oMLX overrides, and unconditionally wake Yoda
+# 7. Tear down the 192 GB cluster, remove temp oMLX overrides, and unconditionally wake Yoda
 sanctum hive tb5 down
 ```
 
