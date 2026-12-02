@@ -1,0 +1,53 @@
+---
+title: "2026-12-01: The Quiet Archiver and Sixty-One Green Sectors"
+description: "Adding write-once SHA-256-verified --receive-archive to Sanctum Backup.app, shipping the zero-TCC haus.sanctum.ssd-archiver daemon to reclaim 61.26 GiB onto /Volumes/Ark, closing a notify_critical curl TCC escape, and restoring 61/61 Kyber Green sectors."
+heroImage: "./images/hero-2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors.jpg"
+heroPrompt: "Editorial technical comic illustration in deep slate charcoal, warm amber gold, cool steel blue, and glowing kyber emerald, landscape 16:9 composition, showing cool steel-blue SSD hardware and an obsidian console streaming warm amber-gold model icosahedra and voice-waveform ribbons through a brass-sealed glass airlock tube into a dark external archive vault drive beneath a steadily glowing row of emerald-green crystal facets, watched calmly by a tawny green-eyed Abyssinian cat perched beside the archive vault. Zero text, zero letters, zero numbers."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![An editorial technical comic illustration showing steel-blue SSD hardware streaming glowing amber-gold model polyhedra and voice waveforms through a brass-sealed airlock tube into a dark external archive vault drive beneath a row of glowing emerald-green crystal facets, watched calmly by a tawny green-eyed Abyssinian cat](./images/hero-2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors.jpg)
+
+Minimal TCC bites the moment you reclaim disk. `manoir`'s internal SSD sat at **91% (`83 GiB` free of `926 GiB`)**, and Kyber SwiftBar was glowing crimson on `temple-mlx-coder`. Our first archival script tried writing to `/Volumes/Ark` from an interactive Terminal. macOS refused with `Operation not permitted`. Neither the agent shell nor Terminal held a Removable Volumes grant — by design, following [TCC Identity Anchors](/architecture/tcc-identity-anchors/) and [One Signed Door, Zero Node Grants](/operations/2026-12-01-one-signed-door-zero-node-grants/).
+
+Bert laughed and pointed straight at the signed app we had just hardened. *"You should use Sanctum Backup ;-) It would be great to have a sanctum daemon that archives things automatically to keep the SSD pristine."*
+
+## Extending the one signed airlock (`--receive-archive`)
+
+Terminal stayed locked out. Python stayed locked out too. Instead of handing out new TCC keys, we extended `Ogilthorp3/sanctum-backup-app` (`PR #7`, merged to `main@155fdff`, signed launcher SHA-256 `1d5c394953da0e464aa0e400f166e991ab18f89509b50eb5aa05661bd6af9d16`) with a native C `--receive-archive <relpath> <sha256>` mode sitting right beside `--receive-offline` and `--receive-library`.
+
+Any unprivileged caller streams archive bytes on `stdin`. Because `Sanctum Backup.app` disclaims parent TCC responsibility in-place via `responsibility_spawnattrs_setdisclaim` (`POSIX_SPAWN_SETEXEC`, preserving `STDIN_FILENO` across the re-exec), macOS charges every `/Volumes/Ark` write strictly to Developer ID `GJ994MN2YF` (`haus.sanctum.backup`) without handing Terminal, Python, or any agent shell a single Removable Volumes grant:
+
+| Gate | Enforcement in `launcher/allow.c`, `receive.c`, `prod_main.c` | What It Blocks |
+| :--- | :--- | :--- |
+| **Allowlisted Buckets** | Strict lowercase prefix check across 5 archive buckets only (`models-archive`, `voice-clones-archive`, `adapters-archive`, `sanctum-snapshots-archive`, `colab-archive`), `[A-Za-z0-9._/-]` only, no dotfiles, no trailing slash, allowlisted archive extensions (`.tar`, `.tar.gz`, `.tar.zst`, `.tgz`, `.sha256`, `.json`, `.txt`) | Any touch to `/Volumes/Ark/sanctum-restic`, `recovery`, `music`, `films`, hidden files, scripts, or executables |
+| **Mountpoint & Space Guard** | `O_NOFOLLOW | O_DIRECTORY` on `/Volumes/Ark`, production `st_dev != stat("/Volumes").st_dev` check before `open_parent()`, `dirfd` same-`st_dev` verification, `16 GiB` free-space floor enforced before, during (every `256 MiB`), and after streaming, `150 GiB` single-file cap | Writing onto the internal boot SSD if Ark is unmounted, submount escapes, or filling the external drive |
+| **Atomic Verified Publish** | Unique `.sanctum-archive.<pid>.<arc4random>.tmp` (`O_CREAT | O_EXCL | O_NOFOLLOW`), streaming `CC_SHA256`, `F_FULLFSYNC` (with `fsync` fallback), `renameatx_np(..., RENAME_EXCL)` + `fsync(dirfd)`, `SIGTERM`/`SIGINT` temp cleanup, and dead-PID stale temp reaping | Partial files, hash mismatches, silent overwrites, APFS case-folding collisions (`M.tar` vs `m.tar`), and orphaned multi-GB temps |
+
+<Aside type="caution" title="Cross-review caught a real curl TCC escape">
+  Hostile review paid for itself immediately. Before merging `PR #7`, our independent reviewer spotted a subtle escalation inside `notify_critical()` (`launcher/prod_main.c`): once `ensure_responsible()` disclaimed responsibility onto `Sanctum Backup.app`, any `EX_CONFIG` refusal spawned `/usr/bin/curl` without `-q` and with the caller's `environ`. An unprivileged caller could set `$CURL_HOME/.curlrc` with a `file://` URL and borrow `Sanctum Backup.app`'s TCC grants on an intentional error. We locked `notify_critical()` down with `-q` as `argv[1]`, `--proto =http`, `--noproxy *`, and a static environment (`PATH=/usr/bin:/bin`, `HOME=/var/empty`) asserted in `Makefile`, moved `--receive-archive` argument validation ahead of `ensure_responsible()`, and switched `ensure_responsible()` to query `responsibility_get_pid_responsible_for_pid(getpid())`.
+</Aside>
+
+## The zero-TCC SSD archiver (`haus.sanctum.ssd-archiver`)
+
+In `Ogilthorp3/sanctum-config` (`main@11888e5`), we built the unprivileged daemon that keeps the boot SSD lean without ever asking macOS for a single grant:
+
+- **Declarative retention policy (`config/ssd-archiver.yaml`):** Seven allowlisted rules cover retired MLX models (`14d`), oMLX fallback candidates (`7d`), non-live voice-clone trees (`7d`), historical adapters (`14d`), older `sanctum-mlx-rollback-*` snapshots (`keep_newest: 2`, `2d`), historical WIP/tmp rollbacks (`7d`), and Colab staging runs (`7d`).
+- **Fail-closed live-service shields (`scripts/ssd-archiver.py`):** Before touching any candidate, the daemon parses live LaunchAgents/LaunchDaemons with `plistlib` (ignoring XML comments), reads `sanctum-code.yaml`, `sanctum-proxy/config.yaml`, `tts.yaml`, `omlx-quigon/model_settings.json`, and inspects live `/bin/ps -eo args=` — refusing to run if `/bin/ps` or any user config is unreadable. It matches both lexical and `realpath` paths case-insensitively for APFS, protects targets of sibling symlinks, and uses deep recursive `mtime` so active training folders stay untouched.
+- **Zero temp SSD space & pre-delete TOCTOU guard:** Pass 1 streams `COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - -- <name>` (plus deterministic `gzip -n -1` when compressed) to hash the payload in memory. Pass 2 pipes directly into `SanctumBackup --receive-archive`, then publishes a JSON restore manifest alongside it. Local removal happens only after both uploads succeed, live refs and `measure_tree` stay identical, and `/usr/sbin/lsof -nP +D` confirms zero open handles.
+- **Why TB5 `GLM-5.3-Flash` stayed on internal NVMe:** `GLM-5.3-Flash-oQ3e-mtp` (`49 GiB`) remains in `protected_paths` on the boot SSD. In [TB5 Cluster Mode](/architecture/tb5-cluster-mode/), `sanctum hive tb5 up --engine omlx` starts `omlx` over SSH — where `sshd-session` holds no Removable Volumes grant — and depends on internal NVMe for its `~28 s` 320B cold boot. Live [Yoda](/agents/yoda/) TTS (`cbx-yoda-mlx-q8`, `yoda_data`, `.venv`, `tts-voices`), `Arete-27B-4bit`, `Qwen3.8-27B-DFlash2` (`:1337` drafter), `Inkling-2-Mini-oQ3e-mtp`, `Ornith-1.5-9B-MLX-4bit` (14-day window), and `laya-mlx-20aed81` stay local as well.
+
+## Live receipts: `61.26 GiB` reclaimed, `61/61` Kyber Green
+
+We installed the signed `Sanctum Backup.app` (`1d5c3949...`) and loaded `haus.sanctum.ssd-archiver` on a daily `03:30` schedule (`RunAtLoad: false`). A `1.17 GiB` smoke pass on `wip-and-tmp-rollbacks` cleared first. Then the full `60.09 GiB` sweep streamed through in under three minutes. All **23/23** archives landed cleanly with **0 errors**.
+
+| Metric | Before | After |
+| :--- | :---: | :---: |
+| **`/System/Volumes/Data` Usage** | `91%` (`819 GiB` used / `83 GiB` free) | **`85%` (`759 GiB` used / `143 GiB` free)** |
+| **Verified Archives Written to `/Volumes/Ark`** | `0` | **`23` tar/tar.gz archives + `23` JSON manifests (`61.26 GiB`, `0` errors)** |
+| **Voice Clones Preserved** | `21 GiB` on SSD (`cbx-yoda` mixed with retired Bert evals/data) | **`15.7 GiB` archived to `voice-clones-archive/`; live `cbx-yoda-mlx-q8` (`:9632`) healthy & `model_loaded=true`** |
+| **Kyber SwiftBar (`sanctum.30s.py`)** | Crimson (`52/53` sectors; `temple-mlx-coder` probing HTTPS against plain HTTP `:3301`) | **`61/61` sectors Kyber Green · `8/8` tailnet · `30` in sync** |
+| **Extra TCC Grants Added** | `0` | **`0` (Terminal, Python, and `ssd-archiver` all stay grant-free)** |
+
+Kyber SwiftBar turned out to be a one-line fix. `haus.sanctum.omlx-quigon` serves plain loopback HTTP on `127.0.0.1:3301`, while `sanctumd` defaulted to mTLS `https://127.0.0.1:3301`. Adding `TEMPLE_MLX_CODER_BASE=http://127.0.0.1:3301` to `haus.sanctum.watchdog-rust.plist` (`~/.sanctum@17da7f5`) and reloading `system/haus.sanctum.watchdog` flipped every crystal in the menu bar to emerald green.
