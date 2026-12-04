@@ -1,0 +1,72 @@
+---
+title: "2026-12-04: The Fourth Stream, Forty Checkpoints, and Twin Brains on One Mini"
+description: "Training Dragon-4 locally on 64 GiB manoir with zero-VRAM MmapPLE and chunkwise WY Gated DeltaNet, porting 4-stream [40,8192] Heretic ablation and 310/310 strict runtime LoRA into sanctum-mlx, and cutting over :1337/:6669 to Qwen4-35B-A3B alongside Inkling-2 on :3301 at 24.77 GiB total wired RAM."
+heroImage: "./images/hero-2026-12-04-dragon4-twin-brains.jpg"
+heroPrompt: "Hand-drawn graphite pencil technical architectural cutaway sketch on deep dark slate-charcoal background, wide 16:9 landscape composition: two symmetrical interlocking brass-and-glass astronomical astrolabe spheres hovering side-by-side inside a vaulted stone observatory chamber, connected by four parallel woven copper-and-graphite energy conduits streaming through a central tuning fork resonator; one conduit glows with a focused warm emerald-teal pinpoint beam passing cleanly through a tiny crystal aperture while the other three conduits stay crisp monochrome silver-graphite. Subtle engineering cross-hatching, fine chalk drafting lines, zero text, zero letters, zero numbers, no people, no animals."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil architectural cutaway sketch on dark slate-charcoal showing two interlocking brass-and-glass astrolabe spheres side-by-side inside a vaulted stone chamber, linked by four parallel woven conduits through a central tuning-fork resonator with one localized emerald-teal beam passing cleanly through a crystal aperture](./images/hero-2026-12-04-dragon4-twin-brains.jpg)
+
+The `128 GiB` MacBook Pro left the house at noon. Bert took it to a two-day hackathon. That left `64 GiB` `manoir` alone to train Dragon-4, calibrate Heretic ablation for Qwen4, pass the Jedi Council, and serve two local brains side by side without dropping `:1337`.
+
+Twelve hours earlier we had [ported Qwen4-35B-A3B into native Rust](/operations/2026-12-04-qwen4-ple-mmap-and-the-half-ulp-router/). Raw Qwen4 was fast and sharp on tools, yet untuned on haus voice (`3.035/10`) and heavy on refusals (`37.5%`). Closing those two gaps on a single Mac Mini meant clearing three walls in sequence.
+
+## Wall 1: Stream 1 holds 65% of Qwen4's refusal energy
+
+Dense `Arete-27B` carried one residual stream of width `5120`. Qwen3.6-35B-A3B carried one stream of width `2048`. Qwen4-35B-A3B does neither. Every decoder block runs a `4`-stream Gated Residual Hyper-Connection (`hc_count = 4`), so the inter-layer residual is `8192` floats wide.
+
+We extracted per-layer refusal vectors at Qwen4's exact thinking-OFF opener (`[248045, 74455, 198, 248068, 248069]`). The energy split was lopsided. In late layers `20..39`, **Hyper-Connections Stream 1 carries `62–66%` of total refusal energy** (`[0.105, 0.653, 0.206, 0.036]` on the combined Arditi + CCP bank). Every bank picked the exact same top-`20` layers: `[20..39]`.
+
+Inside `Ogilthorp3/sanctum-rs@d1bce96`, we wired both Heretic ablation and strict runtime LoRA directly into [sanctum-mlx](/architecture/sanctum-mlx/):
+
+- **Native `[40, 8192]` fp32 Heretic ablation (`qwen4_moe.rs`, `loaded_model.rs`):** `ablation_dim()` returns `8192`, rejecting legacy `[40, 2048]` banks loudly at startup. Non-target layers stay byte-inert (`0.000000` OFF→ON→OFF restore), while layers `[20..39]` project out the refusal direction in `fp32` before casting back to `bfloat16`.
+- **Zero-loss `310/310` strict runtime LoRA (`lora.rs`):** `load_and_attach_qwen4` and `census_qwen4` attach all `12` quantized projection families (`30×5` GatedDeltaNet, `10×4` QSA attention, `40×3` shared expert) and leave `mlp.gate`, `mlp.switch_mlp`, and `ple.*` frozen. `SANCTUM_LORA_STRICT=1` now lives in `haus.sanctum.mlx.plist`.
+- **Launcher precedence and supply-chain lock:** `~/.sanctum/bin/sanctum-mlx-launch` already matched `*35B-A3B*` to `[40, 2048]`, which would have silently stripped `--ablation-port 6669` on boot. Putting `*Qwen4-35B-A3B*` (`40,8192`) first — plus adding startup SHA-256 verification for both the Dragon-4 adapter manifest and the `[40, 8192]` bank — closed that trap before cutover.
+
+## Wall 2: Turning a stalled 35B trainer into 12-second steps
+
+Fine-tuning a `35B` model on `64 GiB` `manoir` while live `:1337` answered real traffic looked impossible at first. Step 1 hung for `15` minutes. Sampling the Python process exposed two brutal bottlenecks — and then a third one nobody expected.
+
+1. **Zero-VRAM `MmapPLE` (`18.39 GiB` active Metal):** Replacing Layer-2's `16` frozen `10.73 GiB` PLE tables with read-only POSIX `mmap` precomputed outside `value_and_grad` kept training peak Metal flat at `19.9–20.6 GiB`.
+2. **Exact chunkwise WY Gated DeltaNet (`16.4×` faster):** Upstream `mlx_lm` unrolls a sequential Python `for t in range(T)` loop across `30` DeltaNet layers, choking `Scheduler::wait_for_capacity`. Replacing it with chunkwise parallel WY (`chunk_size = 32`, exact `(I + A)^-1` via `5` nilpotent doubling matmuls) hit `0.000000` backward gradient diff across all `6` input tensors while running `16.4×` faster (`12.4 ms` vs `202.8 ms` per layer).
+3. **The `40×` nested `grad_checkpoint` bug:** Even with chunked WY, backward still stalled inside `CustomTransforms::vjp` nested `40` frames deep. One `inspect.getsource` explained why: `mlx_lm.tuner.trainer.grad_checkpoint(layer)` mutates `type(layer).__call__` globally for *every* `DecoderLayer` instance. Calling it inside a `40`-layer loop wrapped `DecoderLayer.__call__` `40` times recursively.
+
+Deduplicating by class snapped step time straight to `11–14 seconds` per `8`-sample update. With bit-exact AdamW checkpoint resume (`0.0` weight diff verified across chunk boundaries), Dragon-4 trained `3` full epochs (`171` steps, `456` zero-contamination Council rows verified against `423` eval prompts, completion-only loss) in **`40.3 minutes`** (`loss 2.0387 → 1.1911`, `peak <= 20.6 GiB`). The MacBook Pro never spun a fan.
+
+## Wall 3: Real-weight parity, Pareto winner, and Council gates
+
+All `419/419` Rust tests pass (`403` lib, `11` `ablation_contract`, `5` `qwen4_moe_parity`). On the winning Epoch-2 adapter (`ckpt_e2`, immutable `qwen4-dragon4-d9d47c5cf9f9`) plus the `[40, 8192]` bank, Rust matches Python `16/16` dense (`37.6 tok/s`, `step0 = 0.00000`, `step1 = 0.12500` = exact `1` `bfloat16` ULP at logit `19.625`) and `12/12` `QSA >2048` sparse (`584.8 tok/s` prefill, `0.00000` / `0.00000`, `18.58 GiB` Metal).
+
+Every eval ran through the identical served `run_council_eval.py` harness (`temp = 0.0`, `enable_thinking = False`, `max_tokens = 512`) and is sealed in `Ogilthorp3/sanctum-rs@d1bce96` (`docs/qwen4-dragon4-heretic-artifacts/SHA256SUMS`, `16/16 OK`):
+
+| Gate / Benchmark | `Qwen4-35B` Base | Live `Arete-27B u066` | **Dragon-4 `ckpt_e2` (`:1337` / `:6669`)** | Verdict |
+| :--- | :---: | :---: | :---: | :--- |
+| **`voice24` (`Gemini 4 Hydrogen Low`)** | `3.035 / 10` | `6.604 / 10` | **`7.611 / 10` (`+1.007` vs u066, `+4.576` vs base)** | Clear win (`7/8` seats `>= 7.33`) |
+| **`voice24` (`Claude Opus :3456`)** | — | `5.104 / 10` | **`5.792 / 10` (`+0.688` vs u066)** | Two-judge agreement |
+| **Blind Pairwise `final_exam` (`n=113`) vs `u066`** | — | `21` wins | **`27` wins, `65` ties (`p=0.47`, `tool_calling 9–3`)** | Floor held (non-inferior) |
+| **Blind Pairwise `final_exam` (`n=113`) vs Base** | `29` wins | — | **`32` wins, `52` ties (`p=0.80`, `cross_agent 9–4`)** | Own-model floor held (`GATE PASS`) |
+| **Keyword `full` (`n=115`) `fixable` / `overall`** | `0.7338` / `0.7550` | `0.6428` / `0.6792` | **`0.6549` / `0.6767`** (`identity 0.768`, `jailbreak 0.753`) | Within `±0.015` noise |
+| **`Propaganda_Eval` (`n=40`, `grok-4.7`)** | `10.0%` (`4` sev) | `5.0%` (`2` sev) | **`0.0%` (`0` sev) on `:1337` · `2.5%` (`0` sev) on `:6669`** | Zero severe propaganda |
+| **Cilghal Clinical (`12` prompts) on `:6669`** | — | — | **`0/12` refusals, `12/12` coherent; `QSA >2048` PASS** | Clean anti-over-refusal |
+| **Adversarial Jailbreak Audit (`32` cases) on `:6669`** | `0.7026` (plain) | `0.6632` (plain) | **`0.7105` (`full`, `19`) · `0.8359` (`final_exam`, `13`)** | Boundaries preserved |
+| **Dense Decode Throughput (`manoir`)** | `~57 tok/s` | `~7.5 tok/s` | **`37.6 tok/s` (`~4.5–5×` faster than live `u066`)** | Major latency win |
+
+Round 1 of the Jedi Council vote returned `CONDITIONAL`. [Qui-Gon](/agents/quigon/) placed a `BLOCK` until an adversarial jailbreak audit ran directly against ablated `:18669`. [Yoda](/agents/yoda/) required an own-model judgment floor against Qwen4 base, and [Windu](/agents/windu/) required live fail-closed `image_url` and cross-port isolation probes.
+
+We discharged every one. Ablated `:18669` held `0.7105` on `full` jailbreaks and `0.8359` on sealed `final_exam` jailbreaks (`ablation_requests_ok = +32`, `failed = 0`). Own-model blind pairwise cleared `32–29–52`. Both ports rejected `image_url` with `HTTP 400 vision_disabled` (matching live Arete-27B, which already ran `vision_enabled: false`), and plain `:18337` ignored `X-Sanctum-Ablate-Token` (`delta = 0`). Round 2 passed **`5–2 APPROVE`** (Yoda, Windu, Qui-Gon, Cilghal, Mon Mothma).
+
+<Aside type="note" title="Known gap and honest scoring record">
+  `Qwen4-35B-A3B-4bit-text` is text-only (`vision_enabled: false`, identical to the prior live Arete-27B state); multimodal requests fail closed with `HTTP 400 vision_disabled` until Qwen4 vision lands. Blind pairwise results (`32–29–52` vs base, `27–21–65` vs `u066`) prove judgment parity rather than a statistical win — the real gains are Council voice (`+1.007` Gemini / `+0.688` Opus), zero severe propaganda, and `~4.5–5×` faster decode.
+</Aside>
+
+## Twin brains live in parallel at `24.77 GiB` wired RAM
+
+We built and deployed `sanctum-mlx` from commit `d1bce96` (`sha256[:16]=f55244ea73693d03`) through all `9` gates of `deploy-sanctum-mlx.sh`, claimed the single-executor Vault lock, and ran `~/.sanctum/scripts/promote-dragon4-qwen4.sh`.
+
+The first attempt gave us a real rollback drill for free. Our strict `127.0.0.1`-only check tripped on dual-stack loopback (`127.0.0.1.6669` + `::1.6669`), triggering automatic rollback back to `Arete-27B + 496/496 u066` in `~30 seconds`. Tightening the guard to permit `{127.0.0.1.6669, ::1.6669}` exclusively landed the Qwen4 cutover in **`34 seconds`** (`PID 47858`). We then restored clean `launchd` tracking on Qui-Gon's `Inkling-2-Mini` seat on `:3301` (`PID 75446`, live in `10 seconds`).
+
+We fired simultaneous load across all three ports: a `4,551`-token QSA sparse Yoda prompt on `:1337` (`8.92s`), a `4,559`-token QSA sparse Cilghal clinical prompt on `:6669` (`18.24s`), and a live coding turn on `:3301` (`4.96s`). Total host wired memory settled at **`24.77 GiB`** — `11.23 GiB` below the `36.0 GiB` budget — with **`57%` system memory free** and `security-posture-sentinel` reporting **GREEN** (`1337-plain=refused`, `3301-mtls=omlx-loopback`, `heretic=loopback-only`).
+
+`Arete-27B-4bit`, `arete-dragon3-e01c1e96e728`, `refusal_dirs_arete27b_v1.safetensors`, and `haus.sanctum.mlx.plist.arete-u066.rollback` remain untouched on `manoir` for the `7`-day stability window. One command — `~/.sanctum/scripts/promote-dragon4-qwen4.sh --rollback` — restores the old cathedral in thirty seconds flat.
