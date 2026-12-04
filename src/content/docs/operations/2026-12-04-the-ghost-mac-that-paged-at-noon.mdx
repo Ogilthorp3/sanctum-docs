@@ -1,0 +1,73 @@
+---
+title: "2026-12-04: The Ghost MAC That Paged at Noon"
+description: "Adapting Columbo, Firewalla Quarantine, and sanctum-screen-time to iOS rotating private MACs without opening a curfew bypass: server-side group trust, 14-day conditional co-presence leads, fail-closed grace alerts, and calibrated repeat muting."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil technical sketch on a dark slate-charcoal drafting table showing a brass-rimmed detective magnifying glass suspended over a fourteen-link rotating compass ring, focusing a single localized teal-amber halo onto a bedside sunrise lamp and a wristwatch dial stepping cleanly past an iron quarantine gate while one anonymous masked key stays latched behind it](./images/hero-2026-12-04-the-ghost-mac-that-paged-at-noon.png)
+
+At 11:30 on a Friday morning, Force Flow fired a `CRITICAL` page straight through Do Not Disturb and out over the living-room speakers:
+
+```text
+[Sanctum CRITICAL] Unknown device PAUSED during curfew:
+'Unknown (CA:02)' (10.0.0.42) came online during curfew — auto-paused
+as a presumed friend's device. Will auto-unblock at wake; review via /screen/assign.
+```
+
+Nobody had invited a friend over at 11:30 AM. The child was in class kilometres away. That page was not the first either — it was the fourteenth in twenty-six days.
+
+Back in July, we chased [the firewall that quarantined the dishwasher](/operations/2026-07-29-the-firewall-that-quarantined-the-dishwasher/) because a vendor cloud had no idea what a domestic appliance looked like. Five months later, the haus ran into the mirror image of that problem: our own curfew enforcer had no idea what a modern rotating Wi-Fi address looked like, and the three subsystems that already knew better — [Firewalla](/architecture/sanctum-firewalla/), Columbo, and [sanctum-screen-time](/architecture/screen-time/) — were not finishing each other's sentences.
+
+## Four gears turning in the wrong direction
+
+Pulling `notifications.db`, `usage.db`, Firewalla Redis, and Columbo's presence log exposed a four-layer pileup. Every single `Unknown device PAUSED during curfew` page since November 9 came from just two locally-administered MAC addresses:
+
+1. **`FA:CE:DE:CA:CA:01`** — seven `CRITICAL` pages from November 9 to November 23 (an exact 14-day span), blank DHCP hostname, blank Bonjour name, vendor `Unknown`.
+2. **`FA:CE:DE:CA:CA:02`** — seven more `CRITICAL` pages starting November 25, two days after the first address vanished, carrying the exact same Apple `CaptiveNetworkSupport` user-agent fingerprint (bumped one minor build on the rotation boundary) and pure Apple system push traffic.
+
+That two-week cadence is Apple's **Private Wi-Fi Address: Rotating** doing its job. Four assumptions in our stack turned a privacy feature into a daily siren:
+
+- **School-day curfew spans noon.** A weekday curfew runs `21:30` through `16:00` the next afternoon, so `_is_any_child_curfew_active()` stays `True` all morning. Any silent device waking on Wi-Fi between `09:00` and `15:59` lands inside curfew.
+- **Firewalla groups were invisible to the enforcer.** The [Firewalla bridge](/architecture/sanctum-firewalla/) on `:1984` already returned `policy.tags` on `/hosts` and the group table on `/tags`, yet `screen_time.py` never read them. Moving a device out of Firewalla's `Quarantine` bucket (`tag 18`) into a parent or `IoT` group changed nothing in the curfew engine.
+- **Columbo dropped its best two leads on the floor.** Columbo's `phonebook.py` skipped Firewalla's `detect` user-agent field when writing `~/.sanctum/state/fw-identity.json`. Meanwhile `columbo-correlate.py` was manual-only and scored co-presence with Jaccard similarity — a metric that collapses to `0.02` when an intermittent device is online for `120` snapshots out of `6,500`.
+- **The enforcer had amnesia every morning.** At `16:00` wake (or after 24 hours idle in `guest_devices`), `screen_time.py` unblocked the MAC and forgot it had already alerted on it. The next morning's `offline → online` edge re-paused it and sent another `severity="critical"` page. Worse, `_intended_blocked_macs()` checked `_discovered_devices` instead of `_guest_devices` for `auto_paused_curfew`, allowing the orphan-ledger sweep to undo live stranger pauses between ticks.
+
+And on brand-new unnamed private MACs, `_check_new_devices()` fired `_nudge_columbo()` in the background (~20 seconds to run) and immediately blasted a `CRITICAL` page one millisecond later — before Columbo had even opened its SSH socket.
+
+## Teaching Columbo, Firewalla, and screen-time to speak one language
+
+[Windu](/agents/windu/)'s rule came first. No client-controlled hint may ever open a curfew gate. A spoofed console claiming an Apple user-agent must stay paused. So must an unnamed device plugged in beside a parent. Adaptation means sharper intelligence and server-side trust, never softer locks.
+
+We wired the fix across both `sanctum-config@1843c2a` (Columbo) and `sanctum-screen-time@04252e3` (the enforcer on `:4077`):
+
+| Layer | Before | After |
+| :--- | :--- | :--- |
+| **Columbo `fw-identity.json`** | Self-advertised `dhcp`/`bonjour` only; silent rotating MACs read completely blank | Adds `ua_lead` (from Firewalla Redis `detect`) and `private` flag while keeping `cls` strictly self-advertised |
+| **Columbo `columbo-correlate.py`** | Manual CLI using Jaccard (`0.02` on intermittent wearables/phones) | Runs every 10-min tick via `columbo-run.sh` (local-only, zero SSH); computes 14-day conditional containment `P(parent phone present \| device online)` + lift into `columbo-correlations.json` |
+| **Firewalla Quarantine (`tag 18`)** | Eight mixed devices stuck in Quarantine, including a Philips sunrise lamp, a dining-room Sonos, and three Apple Watches | `columbo-groups.py` promotes hardware-verified IoT/Sonos, Apple-UA-confirmed Watches, and `phonebook`-pinned devices out of Quarantine; silent unnamed MACs stay put |
+| **Screen-Time group trust** | Ignored `policy.tags`; manual moves in the Firewalla app had no effect on curfew pauses | Caches `/tags` (5-min TTL, fail-closed) and exempts server-side trusted groups (parent groups, `IoT`, `Infra`, `Tools`, `Wearables`) — strictly refused if `Quarantine` or any child/screen tag is also present — and auto-unblocks on promotion |
+| **New private MAC race** | Nudged Columbo, then paused and paged `CRITICAL` in the same millisecond | **Fail-closed pause immediately**; holds only the parent alert for `45s` so a Columbo-resolved family rotation auto-unblocks silently with zero alerts |
+| **Alert calibration & repeats** | Hardcoded `critical` (DND bypass + Sonos) on every single morning rejoin | First successful pause pages `warn` with full Firewalla + Columbo leads; 7-day repeat rejoins of the same MAC still pause but mute to `info` (persisted in `stranger_alert_history`); pause failures remain `critical` |
+
+<Aside type="caution" title="Why co-presence stays an advisory lead, never an auto-exemption">
+  Conditional containment nailed the mystery device immediately: across `120` snapshots in 14 days, the silent rotating address was co-present with an adult parent's phone `98%` of the time and with the child's phone only `15%` of the time. Even so, an always-on tablet tucked under a mattress would show the same daytime pattern while the child is at school. Co-presence tells the operator *whose pocket to check*; only a server-side Firewalla group move or `/screen/assign` lifts the lock.
+</Aside>
+
+## Verification and live proof
+
+Both codebases went through full automated suites before anything touched the live hub:
+
+- **Columbo unit tests:** `111/111` passed (`test_phonebook_identity.py`, `test_self_class.py`, `test_columbo_naming.py`).
+- **Screen-Time suite:** `1,124/1,124` passed (`0` failed), including a new `tests/test_columbo_firewalla_curfew_adaptation.py` matrix testing spoofed non-Apple `Watch` claims, mixed `parent + Quarantine` fail-closed refusal, repeat alert muting across `guest_devices` expiry, and the 45-second fail-closed grace alert.
+- **Sanctioned deployment:** `deploy-screen-time.sh --to 04252e3 --yes --force` ran all gates on the hub, cut over cleanly (`pid 5720 → 5424`), proved `13/13` blocked-target parity across restart, and landed the node manifest. The updated Columbo scripts were also synced to the chalet satellite.
+
+The best confirmation came on the very first production tick after restart. Columbo promoted five verified devices out of Firewalla Quarantine — dropping the bucket from eight hosts to three — and `screen-time-worker` reacted within thirty seconds without a single manual click:
+
+```text
+FIREWALLA GROUP UNPAUSE: FA:CE:DE:CA:CA:03 tagged 'IoT' — unblocked
+```
+
+That was the bedside sunrise lamp. It had been treated like contraband all week. Meanwhile `GET /screen/guests` now surfaces the lone remaining mystery MAC with what an operator actually needs: `fw_groups: ["Quarantine"]` and `columbo_lead: "private MAC; Apple iOS (user-agent); co-present w/ parent 98% (child 15%, n=120)"`.
+
+The gate stays shut for real strangers. Windu's wall did not budge. The noon siren is retired.
