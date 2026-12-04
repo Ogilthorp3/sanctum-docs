@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-04 — The Half-ULP Router and the Sealed PLE Vault', slug: 'operations/2026-12-04-qwen4-ple-mmap-and-the-half-ulp-router' },
 								{ label: '2026-12-02 — Oxidizing the Oracle', slug: 'operations/2026-12-02-oxidizing-the-oracle' },
 								{ label: '2026-12-01 — The Deck That Printed as One Page', slug: 'operations/2026-12-01-the-deck-that-printed-as-one-page' },
 								{ label: '2026-12-01 — The Name on the Door', slug: 'operations/2026-12-01-the-name-on-the-door' },

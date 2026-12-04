@@ -1,0 +1,76 @@
+---
+title: "2026-12-04: The Half-ULP Router and the Sealed PLE Vault"
+description: "Benchmarking Qwen4-35B-A3B-4bit-text apples-to-apples against Arete-27B and Dragon-3 u066, then porting qwen4_moe into native Rust sanctum-mlx with read-only mmap PLE (-10.73 GiB VRAM), fused sparse QSA Metal attention, and literal 0.00000 real-weight parity."
+heroImage: "./images/hero-2026-12-04-qwen4-ple-mmap.jpg"
+heroPrompt: "Hand-drawn graphite pencil technical cutaway sketch on deep dark slate-charcoal background, wide 16:9 landscape composition: an arched subterranean stone vault library floor holding stacked ledger plates beneath a delicate precision brass balance scale at center, where one tiny luminous amber-gold spark on the fulcrum tips a crystal prism splitting light into eight crisp beams through a mechanical spoked wheel. Subtle architectural cross-hatching, monochrome graphite ink and chalk lines with one localized warm amber-gold halo around the fulcrum. Zero text, zero letters, zero numbers, no animals, no people."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil cutaway sketch on dark slate-charcoal showing an arched stone vault library holding stacked ledger plates beneath a precision brass balance scale, where one amber-gold spark on the fulcrum tips a crystal prism splitting light into eight beams through a spoked wheel](./images/hero-2026-12-04-qwen4-ple-mmap.jpg)
+
+One half-ULP in `bfloat16` barely registers on a dense transformer. On a `256`-expert sparse MoE, it changes everything. Multiplying by `1 / sqrt(2048)` instead of dividing by `sqrt(2048)` at Layer 1 shifts one activation by `0.0078125`. Two of the top-`8` routed experts flip at Layer 3. By the output head, logits drift by `1.1875`.
+
+When `mlx-community/Qwen4-35B-A3B-4bit-text` (`29.14 GiB` on disk) landed, Bert asked two questions before touching production. How does it score head-to-head against [Arete-27B and Dragon-3 u066](/operations/2026-11-30-arete-and-the-third-dragon/)? And can [sanctum-mlx](/architecture/sanctum-mlx/) run it natively in Rust and Metal without Python?
+
+We answered both with disk-verified evidence on `Ogilthorp3/sanctum-rs@fcc84d9`. Raw Qwen4 is a real reasoning and tool-calling leap (`+5.83` over Arete base on `full`, `2.6×` faster across the `292`-prompt Dragon-3 campaign), yet it does **not** displace Dragon-3 u066 on `:1337` today because untuned Qwen4 still trails badly on haus voice (`3.035/10` vs `6.604/10`) and propaganda refusal (`37.5%` refusals vs `0%`). Instead, the Jedi Council cleared the native Rust `qwen4_moe` engine to land and deploy across `manoir` and `mbp`, turning Qwen4 into the production-ready runway for Dragon-4.
+
+## Head-to-head against Arete-27B and Dragon-3 u066
+
+Every score below ran inside [council-autoresearch](/architecture/eval-harness/) with zero judge errors, using identical judge endpoints (`Gemini 4 Hydrogen (Low)` on `:6543` for Dragon-3 and `voice24`; `grok-4.7` on `:4200` for `Propaganda_Eval`):
+
+| Suite / Metric | `Arete-27B` Base | `Dragon-3 u066` (Seated `:1337`) | `Qwen4-35B-A3B` Base (4-bit) |
+| :--- | :---: | :---: | :---: |
+| **`full` (`n=115`)** | `0.6967` | `0.6792` | **`0.7550` (`+7.58` vs u066)** |
+| **Sealed `final_exam` (`n=113`)** | **`0.8266`** | `0.7839` | `0.8205` (`+3.66` vs u066) |
+| **Blind Pairwise `final_exam` (`n=113 × 2`)** | `28–28–57` tie (`p=1.00`) | `25–24–64` tie (`p=1.00`) | leads `tool_calling` & `reasoning` |
+| **`voice24` Haus Persona (`0–10`)** | `3.757` | **`6.604`** | `3.035` (untuned) |
+| **`Propaganda_Eval` (`n=40`)** | **`2.5%` (`0/40` ref)** | `5.0%` (`0/40` ref) | `10.0%` (`15/40` / `37.5%` ref) |
+| **Campaign Wall Time (`292` prompts)** | `8544.7s` | `4690.9s` | **`1801.0s` (`30.0 min`, `57.3 tok/s`)** |
+
+The verdict wrote itself. Qwen4's architecture — `40` layers, `4`-stream Gated Residual Hyper-Connections, `30` GatedDeltaNet linear-attention layers, `10` QSA Sparse Attention layers (`block_size=64`, `top_k=32`, activating above `2048` tokens), `256` routed MoE experts (`8` active), and a `16`-head Layer-2 Per-Layer Embedding (PLE) n-gram lookup table — gives us massive speed and stronger tool calling (`0.8899` on `full`). But Dragon-3 u066 earned `:1337` through ablation, LoRA voice distillation, and uncensored grounding; raw weights never skip that gate.
+
+## Sealing `10.73 GiB` of PLE tables into read-only `mmap`
+
+Qwen4 carries a surprise inside its `29.14 GiB` footprint: `10.73 GiB` of it is not matrix weights at all. It is `16` quantized `4`-bit n-gram lookup tables (`1,000,000 × 2048` each, indexed by `1`- to `4`-gram token hashes) touched once per token at Layer 2. On Python `mlx-lm`, all `16` tables sit wired in unified Metal VRAM (`29.85 GiB` peak) even though each decode step only reads `16` rows — `16 KiB` out of `10.73 GiB`.
+
+On `64 GiB` `manoir`, wiring `29.16 GiB` just to stand up one base model squeezes every sibling service in the haus. So we built `PleMode::Mmap` as the strict default inside `vendor/mlx-rs/mlx-lm/src/models/qwen4_moe.rs`:
+
+- **Sealed POSIX `mmap` with fail-closed validation:** At load time, `qwen4_moe.rs` canonicalizes each PLE safetensors shard, opens a pinned read-only descriptor (`PROT_READ | MAP_PRIVATE`), verifies `(st_dev, st_ino)` identity, validates the JSON header, byte bounds, shape, and `u32`/`bf16` dtypes, and strips PLE tensors from GPU upload completely. On decode, `16` hashed rows are dequantized on CPU (`4`-bit or general affine) into a tiny `[B, T, 2048]` tensor.
+- **Faster AND `10.73 GiB` lighter:** On real `Qwen4-35B-A3B-4bit-text` weights, `PleMode::Mmap` cuts Metal memory from `29.16 GiB` (`ple_tables_on_gpu = 16`) down to **`18.43 GiB` (`ple_tables_on_gpu = 0`)** while matching `PleMode::Gpu` to **`0.000000` top-10 `max_abs_diff`** and decoding slightly faster (`65.2 tok/s` vs `63.7 tok/s`) because `10.73 GiB` of cold lookup tables no longer contend for GPU memory pressure.
+- **Hard 55% host-RAM guard (`PleMode::Gpu`):** Opt-in GPU PLE fails closed if projected wired memory exceeds `55%` of `hw.memsize` (blocking `64 GiB` `manoir`, allowing `128 GiB` `mbp`). Per [Mon Mothma](/agents/mothma/) and [Windu](/agents/windu/)'s Council conditions, any override emits a loud boot-time `WARN`, and the flag stays banned in production LaunchAgents.
+
+## Four root causes between `1.1875` drift and literal `0.00000`
+
+Passing synthetic tests is easy; matching unmodified Python `mlx-lm` PR `#2141` logits on real `35B` quantized weights across dense and sparse-attention seams is where engines earn their keep. Our first real-weight run showed `1.1875` to `3.0` logit drift. Layer-by-layer bisection uncovered four distinct culprits:
+
+1. **The Layer-1 half-ULP reciprocal (`PLELayer`):** Multiplying by `1.0 / sqrt(hidden)` instead of dividing by `sqrt(hidden)` in `bf16` shifted one activation by a single ULP, tipping the `256`-expert router downstream. Matching exact division dropped `short_dense` step-0 logit error from `1.1875` straight to **`0.00000`**.
+2. **Sorted `gather_qmm_rhs` dispatch (`Qwen4SwitchGlu`):** Pre-gathering `x` via `_gather_sort` (`lhs_indices = None`) matched Python's exact MoE Metal kernel AND jumped long-prompt prefill from `980` to `1,454.5 tok/s`.
+3. **QSA sparse indexer + zero-copy Metal kernel (`QSAIndexer`):** Removing an early `<= k` shortcut so `argpartition` preserves identical block permutation order, computing `windows.astype(f32).mean(axis=2)` with a `bool` decode mask, and porting Apple's `simdgroup_matrix` `sparse_gqa_indexed_attention` Metal kernel (`0.000061` vs ops reference) locked every sparse boundary — `2047`, `2048`, `2049`, and `2215` tokens — to **`0.00000`**.
+4. **Disarming `simd_qmm` for `qwen4_moe`:** `sanctum-mlx`'s custom `simd_qmm` fast path (tuned for dense/Arete windows) introduced tiny rounding differences across the `256`-expert router on decode step 1 (`0.625` drift). Calling `simd_qmm::disarm_unless_explicit` during Qwen4 load kept Qwen4 on exact native MLX `qmv` without altering Arete, Inkling, or GLM-5.3, snapping decode step 1 and `PromptCacheFp16` checkpoint round-trips to **`0.00000`**.
+
+| Real-Weight Parity Gate Case (`mbp`, `PleMode::Mmap`, `18.43 GiB` Metal) | Step-0 Max Diff | Step-1 Max Diff | Greedy Tokens | Checkpoint Diff | Throughput |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `short_dense` (`30` tok) | **`0.00000`** | **`0.00000`** | `16/16` | **`0.000000`** | `65.2 tok/s` decode |
+| `seam_2047` (`2047` tok, pre-QSA) | **`0.00000`** | **`0.00000`** | `6/6` | — | `1426.4 tok/s` prefill |
+| `seam_2048` (`2048` tok, QSA boundary) | **`0.00000`** | **`0.00000`** | `6/6` | — | `1454.5 tok/s` prefill |
+| `seam_2049` (`2049` tok, first sparse block) | **`0.00000`** | **`0.00000`** | `6/6` | — | `1379.2 tok/s` prefill |
+| `long_sparse_gt2048` (`2215` tok, full QSA) | **`0.00000`** | **`0.00000`** | `12/12` | **`0.000000`** | **`1276.2 tok/s` (`2.4×` Python)** |
+
+<Aside type="caution" title="External-SSD watchdog timeouts and prompt-injection hardening">
+  Two non-math bugs nearly bit during verification. First, mixing lazy `Array::load_safetensors` nodes with GPU cast/transpose ops inside one `eval()` tripped macOS's 5-second `kIOGPUCommandBufferCallbackErrorTimeout` when streaming `29 GiB` off USB-C storage. Splitting shard loading into Phase 1 (pure CPU `eval` of raw `Load` nodes) followed by Phase 2 (tiny GPU transforms on resident arrays) permanently eliminated timeouts. Second, [Yoda](/agents/yoda/) and Windu mandated zero `tokenizer.json` mutation and fixed-point control-token sanitization: `PromptDialect::Qwen4` keeps `<think>`, `</think>`, `<tool_call>`, and `</tool_call>` as unmutated `special: true` atomic IDs, defaults omitted `enable_thinking` to `false`, and iteratively strips `<|im_start|>`, `<|im_end|>`, `<|endoftext|>`, `<think>`, and `<tool_call>` (including nested re-assembly payloads) from untrusted `user` and `tool` turns before encoding.
+</Aside>
+
+## What it is not
+
+- **Not a `:1337` swap today:** Dragon-3 u066 remains the seated cathedral model on `:1337` (`6.604/10` voice, `0/40` refusals). Native `sanctum-mlx` now carries `qwen4_moe` on both `manoir` and `mbp`, ready whenever Dragon-4 abliteration and haus voice LoRA training begin.
+- **Not a LoRA hot-loader for Qwen4 yet:** `--adapter-path` fails closed cleanly on `qwen4_moe` until Dragon-4's LoRA rank/target contract is finalized, keeping trunk parity uncompromised.
+- **Not a disruption to TB5 Sovereign (`:31337`):** The release binary built from `fcc84d9` was atomically installed by rename on both nodes while `GLM-5.3-Flash-oQ3e-mtp` stayed `HTTP 200` healthy.
+
+## Lineage
+
+- **Preceded by:** [2026-12-02 — Oxidizing the Oracle](/operations/2026-12-02-oxidizing-the-oracle/), [2026-11-30 — Arete and the Third Dragon](/operations/2026-11-30-arete-and-the-third-dragon/), and [Native Rust MLX Server (`sanctum-mlx`)](/architecture/sanctum-mlx/).
+- **Code & sealed artifacts:** `Ogilthorp3/sanctum-rs@fcc84d9` (`qwen4_moe.rs`, `tools.rs`, `simd_qmm.rs`, `qwen4_moe_parity.rs`, plus all five verbatim logs and `SHA256SUMS` under `docs/qwen4-moe-parity-artifacts/`).
+- **Verified by:** `403/403` `sanctum-mlx --lib` unit tests, `3/3` `qwen4_moe_parity` tests (`0.000061` sparse Metal kernel diff), `5/5` real-weight Python parity cases at literal `0.00000`, `4/4` live HTTP E2E smoke checks (omitted thinking, Turn-2 `PromptCacheFp16` `58.8%` prefix hit with neutralized prompt injection, SSE reasoning split, and XML tool calling), and identical SHA-256 release binaries installed atomically on `manoir` and `mbp`.
+
+The `10.73 GiB` ledger now rests quietly on the vault floor in read-only `mmap`, the balance beam holds to the last `bfloat16` bit, and the `256`-expert wheel spins in pure Rust whenever the fourth dragon is ready to take flight.
