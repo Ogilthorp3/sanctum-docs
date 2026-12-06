@@ -1,0 +1,65 @@
+---
+title: "2026-12-05: Six Layers of Glass, One Basement in 1993"
+description: "Taking Spatial Genesis on Apple Vision Pro from flat procedural props to a 90 Hz photogrammetry 1993 Quebec basement: reverse-engineering a visionOS Source 2 lighting budget, Carmack TBDR and FP16 Metal passes, and dissecting SwiftUI's AppSceneDelegate crash straight from device logs."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil architectural cutaway sketch on a dark slate-charcoal drafting background showing a 1993 basement media room: a heavy 32-inch CRT television on a slatted credenza projecting six crisp translucent wireframe stereoscopic depth planes forward from its curved glass faceplate, an open wooden staircase descending cleanly from a rectangular ceiling cutout on the right, a stand-up arcade cabinet tucked in the rear corner, a table rod-hockey game behind a tufted leather sofa, shelves stacked with boxed strategy games along the right wall, and a single localized teal-amber halo glowing softly from the CRT glass onto the foreground coffee table](./images/hero-2026-12-05-six-layers-of-glass-one-basement-in-1993.jpg)
+
+A Sega Genesis never drew a flat image. Inside the Yamaha YM7101 VDP, every scanline is a six-plane priority stack — backdrop, low Plane B, low Plane A, low sprites, high Plane B, high Plane A, and high sprites — flattened to composite NTSC only at the last pin out of the console. Pull those six planes apart in stereoscopy on Apple Vision Pro. Hockey skaters glide centimetres in front of the ice while the scoreboard floats cleanly beneath curved Sony Trinitron glass.
+
+Getting the six planes into RealityKit took one afternoon. Making the room around the television feel like an actual 1993 Quebec basement — and keeping it locked at ninety frames a second when Bert handed the headset to his friends — took four disciplines colliding in one evening.
+
+Back in July, we learned to [verify before you fortify](/operations/2026-07-03-verify-before-you-fortify/) when local assumptions diverged from live runtime reality. On December 5, that rule returned wearing micro-OLED goggles. The first basement build hit every cultural reference and looked like a low-poly indie prototype. The second looked five times better. It crashed on relaunch. Everything snapped into place only when we stopped guessing from macOS builds and opened the binaries and headset logs directly.
+
+## What reverse-engineering a Source 2 port taught us about VR realism
+
+Bert's verdict on the early procedural room was blunt: the banner and poutine were there, yet the space felt flat and toy-like next to *Half-Life: Alyx*. Guessing at roughness sliders would not close that gap. We pointed our reverse-engineering toolchain at a native visionOS Source 2 port to read how AAA VR budgets light on Apple Silicon.
+
+The lesson was structural, not decorative:
+
+- **One focal shadow budget, zero plastic fills:** Real VR rooms rely on baked ambient contact decals (`r_ssao` grounding under every chair leg, bottle, and credenza) paired with a 360-degree HDR image-based light probe. Static geometry does not need live shadow lamps.
+- **Scanned geometry beats procedural boxes:** Swapping extruded cubes for seventeen CC0 photogrammetry scans and 2K multi-map PBR textures in Blender 5.3.0 fixed the uncanny scale cues on sight.
+- **Architecture obeys gravity:** A basement staircase cannot dead-end into a solid ceiling. We cut a real rectangular stairwell shaft through the drop-ceiling grid (`Z = 2.34 m` up to `4.65 m`), framed it with a white joist fascia, ran fourteen risers and thirteen oak treads down from an ajar upstairs door spilling warm `2700K` hallway light onto `1.63 m` of open carpet, and fitted a storage closet underneath.
+
+Around that shell went the rest of the 1993 Quebec gamer cave. Right-wall walnut shelves sit dead flush against the paneling, holding *Axis & Allies*, *Conquest of the Empire*, *Shogun*, and a ten-spine Genesis clamshell row. In the back corner stands a full-size 1992 arcade cabinet wired with a Gaze+Pinch target to boot six-button arcade mode directly. Behind the sofa sit a rod-hockey table, an open walnut dartboard cabinet, and fanned autumn gaming magazines on the end-table.
+
+## The Carmack pass: cutting VRAM, triangles, and compute to microseconds
+
+Five tiny scanned props told the whole performance story. Following our [Carmack optimization discipline](/architecture/carmack-optimization/), we audited every triangle and byte before touching a shader. An encyclopedia set (`67,306` triangles), a breaker box (`21,272`), a cardboard box (`16,952`), a pull-chain socket (`10,902`), and a baseball (`10,848`) added up to `127,280` sub-pixel micro-triangles — over half of the entire room. On a tile-based deferred GPU rendering stereo eyes, sub-pixel triangles burn quad helper lanes for zero visible gain.
+
+Every stage got a hard budget:
+
+| Subsystem | Before | After | Measured Win |
+| :--- | :--- | :--- | :--- |
+| **USDZ asset & texture mip budget** | `103.5 MB` (`4K` props) | `57.5 MB` (`ppd`-capped `2K/1K/512`) | `-44.5%` disk IO, ~`270 MB` RGBA8 VRAM freed |
+| **Scene polygon budget** | `242,596` tris | `136,596` tris (`123` draw calls) | `-43.7%` stereo vertex and helper-lane load |
+| **Metal CRT compute (`640x448` FP16)** | Separate passes, `3x3` shadow | Analytical sub-pixel AA + fused Layer 2/voxel + 5-tap cross | `112-206 us` GPU (`1.8%` of an `11.1 ms` 90 Hz frame) |
+| **Rust VDP layer extraction** | Per-frame `Vec::resize` + byte loop | Fixed `384x512x4` buffers, `u32` stores, empty-layer skip | Zero heap allocations on the 60 Hz hot path |
+| **RealityKit ECS & CoreAudio** | Unconditional `Transform` writes + RT `sin/exp` degauss | Epsilon dirty-gating + pre-baked `144 KB` LUT + 2-span `memcpy` | Over `92%` fewer compositor syncs, zero RT transcendentals |
+
+Even the Rust pass proved why automated parity gates stay non-negotiable. Skipping empty upper VDP layers without clearing the previous frame on the `opaque -> empty` edge left stale sprites behind. Our 1,250-frame `e2e_nhl94` C-ABI test caught it on the first run (`52776/57344` pixels mismatched in H32 mode) before anything reached Xcode.
+
+## Four device bugs macOS E2E never could have caught
+
+Six green stages on a `128 GB` MacBook Pro proved nothing about a physical Apple Vision Pro. Bert put the headset on, tapped the icon, and hit three failures in twenty minutes. Every root cause was waiting inside the `.ips` crash and resource logs pulled straight off the headset via `devicectl`:
+
+1. **The silent relaunch crash (`AppSceneDelegate.findSceneListItem`):** Four launches in a row trapped inside `SwiftUI` with `EXC_BREAKPOINT`. Disassembling `AppSceneDelegate.findSceneListItem` in `lldb` revealed the exact assertion at `SwiftUI/UIKitAppDelegate.swift:1262`: `"Could not open scene because none are declared in the app body."` A live `UIScene.willConnectNotification` trace exposed the culprit immediately. VisionOS was reconnecting a persisted session with `role=UIWindowSceneSessionRoleApplication` while our app declared only `.volumetric` and `ImmersiveSpace` scenes alongside a manual `UISceneConfigurations` block. Stripping `UISceneConfigurations` (matching our [verification workflow](/operations/verify/)) and adding a plain 2D fallback `WindowGroup` that auto-forwards into the 3D volume ended the crash on the spot.
+2. **The pitch-black basement:** Loading `basement_90s_room.usdz` inside a SwiftUI `.task` created a cancellation trap. Flipping `vm.isInBasement = true` cancelled the `.task`, `try?` swallowed `CancellationError`, and the loader still flagged `isBasementAssetsLoaded = true` with zero meshes attached. Only the unlit television glowed in the dark. Moving `Entity.load(contentsOf:)` into a non-cancellable task pre-warmed after launch — and awaiting completion *before* opening `ImmersiveSpace` — guaranteed a lit room on frame zero.
+3. **The `58%` CPU storm (`cpu_resource.ips`):** Microstackshots caught `GenesisInputController` mutating `@Published` strings on every `250 Hz` PSVR2 Sense HID report. SwiftUI re-rasterized the glass ornament continuously while writing diagnostic logs to flash. Gating diagnostics behind the settings popover, caching controller chirality, replacing the dynamic `136k`-tri shadow pass with baked contact decals plus two zero-shadow analytical lights, and running `640x448` analytical AA cut headset CPU from `58%` down to `22%` at `Thermal Level 0`.
+4. **The background watchdog (`0x8BADF00D`):** One last `.ips` report captured as Bert lifted the headset showed `CoreHaptics` blocking `@MainActor` inside synchronous XPC (`setupConnectionWithOptions:error:`) during a background scene update. Creating and starting `CHHapticEngine` on a utility queue cleared the last main-thread stall.
+
+<Aside type="tip" title="Headless RealityRenderer beats ARView on locked Macs">
+  On a locked macOS session, `ARView.snapshot` stalls because `CVDisplayLink` pauses window drawables. Rendering offscreen through `RealityFoundation.RealityRenderer` into a shared `MTLTexture` produces six deterministic 1280x720 GPU verification shots (`crt`, `wide`, `closeup`, `shelves`, `stairs`, and `arcade`) in under three seconds regardless of screen lock.
+</Aside>
+
+## Sealed across repos, device, and vault
+
+Every piece of the chain is committed, pushed, and verified:
+
+- **`Ogilthorp3/spatial-genesis@317a130`** (private): All six E2E QA stages green — `e2e_nhl94` C-ABI parity, strict `clang -Werror` header check, three-slice `SpatialGenesisCore.xcframework`, signed visionOS + macOS builds, `201-206 us` Metal FP16 compute plus six RealityKit GPU renders, and `MTL_SHADER_VALIDATION=1` boot validation. Zero copyrighted game files tracked in git.
+- **`Ogilthorp3/blender-lab@ccdc87f`** and **`Ogilthorp3/visionos-lab@65eeee0`** (private): Synced Cycles and RealityKit reference renders plus reusable `avp-deploy.sh` and headless snapshot tooling.
+- **Live on Apple Vision Pro (`seq 1704`):** Installed wirelessly via `devicectl` with zero launch crashes, `22%` active CPU at `Thermal Level 0`, six-button PSVR2 Sense and DualSense bindings, and the 1993 basement holding steady as friends pass the headset around.
+
+Six planes of 1993 pixel hardware float cleanly inside a wood-paneled room whose stairwell actually leads upstairs. The lights stay warm. The frame pacing stays flat. And when visionOS knocks on any scene door now, somebody answers.

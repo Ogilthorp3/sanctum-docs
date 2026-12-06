@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-05 — Six Layers of Glass, One Basement in 1993', slug: 'operations/2026-12-05-six-layers-of-glass-one-basement-in-1993' },
 								{ label: '2026-12-04 — The Ghost MAC That Paged at Noon', slug: 'operations/2026-12-04-the-ghost-mac-that-paged-at-noon' },
 								{ label: '2026-12-04 — The Fourth Stream, Forty Checkpoints, and Twin Brains on One Mini', slug: 'operations/2026-12-04-dragon4-the-fourth-stream-and-twin-brains' },
 								{ label: '2026-12-04 — The Half-ULP Router and the Sealed PLE Vault', slug: 'operations/2026-12-04-qwen4-ple-mmap-and-the-half-ulp-router' },
