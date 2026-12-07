@@ -1,0 +1,82 @@
+---
+title: "2026-12-07: Verify Before You Loop — Benchmarking Looped-Qwen4 v1.0 to a 5–0 Hold"
+description: "Porting Looped-Qwen4-35B-A3B v1.0 into native Rust sanctum-mlx to literal 0.00000 real-weight parity, hardening Windu's cache-sentinel and ingress boundaries, running a 6-arm live benchmark on manoir, and voting 5–0 to hold production at Dragon-4 T=1."
+heroImage: "./images/hero-2026-12-07-verify-before-loop.jpg"
+heroPrompt: "Hand-drawn graphite pencil and fine technical ink drafting illustration on a deep obsidian-charcoal dark background, wide 16:9 landscape composition: an antique precision brass-and-steel laboratory balance scale resting on a dark drafting table. On the left balance pan sits a single compact faceted quartz crystal prism projecting one clean, steady silver-white beam straight forward. On the right balance pan sits an intricate triple-coiled copper-and-glass mechanical feedback loop with three stacked helical spiral rings and heavy brass counterweights against a curved vernier caliper arc glowing faintly warm amber-crimson at its outer limit stop. Fine architectural cross-hatching, subtle chalk construction lines, crisp monochrome silver-graphite palette with restrained warm copper and muted amber-crimson ink highlights. Strictly zero text, zero letters, zero digits, zero labels, no people, no animals, no logos."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil and technical ink drafting illustration on deep obsidian-charcoal showing a precision brass-and-steel balance scale on a dark drafting table, with a single faceted quartz crystal prism projecting a steady silver-white beam on the left pan and a heavy triple-coiled copper-and-glass mechanical feedback loop with brass counterweights against a faintly glowing amber-crimson vernier caliper arc on the right](./images/hero-2026-12-07-verify-before-loop.jpg)
+
+A `22.8 MB` MIT sidecar landed in Bert's bookmarks with a bold pitch. Loop `Qwen4-35B-A3B`'s middle `16` layers (`L12..27`) up to `T = 3` passes, turning a `40`-layer model into a `72`-layer recurrent-depth reasoner without touching base weights. Two days earlier we had [cut `:1337` and `:6669` over to Dragon-4 Qwen4 beside Inkling-2 at `24.77 GiB` wired RAM](/operations/2026-12-04-dragon4-the-fourth-stream-and-twin-brains/). If `Looped-Qwen4 v1.0` beat single-pass `T = 1` on real haus workloads, we wanted it live.
+
+We ported the sidecar into native Rust and proved literal `0.00000` real-weight parity against Python across all `72` virtual layers. Then we ran a `6`-arm served benchmark on `manoir`. The Jedi Council voted **`5–0` to leave it turned off**. Shipping a negative result with receipts is half the point of running a benchmark gate at all.
+
+## Porting `v4` to literal `0.00000` real-weight parity
+
+Upstream `sliderforthewin/Looped-Qwen4-35B-A3B` (`mlx_serve_looped_qwen4_exp_v1`, commit `f7517672`) wraps Qwen4's middle core `L12..27` with three pieces: an `HCWorkspaceEntry` at pass boundaries, four `HCCrossPassMixer` taps at `L15, L19, L23, L27`, and optional inference-time `LoopCD-Hidden` extrapolation (`ω = 0.15`, `ref = first`) before the coda `L28..39`.
+
+Porting `Qwen4LoopAdapter` into `Ogilthorp3/sanctum-rs@ad71557` (`vendor/mlx-rs/mlx-lm/src/models/qwen4_moe.rs`) did not pass parity on the first compile. The first real-weight run missed by `2.3125` logits. Tracing the drift exposed three subtle numerical traps:
+
+1. **Zero-centered sidecar norms:** `workspace_entry.norm_{a,s}.weight` and `mixer.{15,19,23,27}.norm.weight` are stored centered near zero (`~ ±0.001`) and must be applied as `(1.0 + w)`.
+2. **One-ULP router flips (`2.3125` logit jump):** Dividing `x / sqrt(ms + eps)` instead of Python's `x * (1.0 / sqrt(ms + eps))` shifted `3` of `335,872` `bfloat16` elements by `1` LSB on pass `1` — just enough to flip `1` of `256` MoE experts. Upstream's Python reference also recomputed `1 + tanh((1 + dk) - 1)` in `float32` instead of consuming the checkpoint's pre-folded `*_tanh` tensors. Matching both expressions eliminated every router flip.
+3. **Exact `bfloat16` argmax tie:** On `short_dense` step `8`, tokens `11` (`','`) and `424` (`' it'`) tied at `20.625`. Rust's `Iterator::max_by` returns the *last* maximum while MLX's `argmax` returns the lowest token ID.
+
+With those fixed, the hardened release binary matched Python bit-for-bit across all three regimes on real `Qwen4-35B-A3B-4bit-text` (`PleMode::Mmap`, `0` GPU PLE tables, `18.45 GiB` active Metal; sealed in `docs/qwen4-loop-artifacts/SHA256SUMS`, `4/4 OK`):
+
+- **`T = 1` byte-inert control (`40` slots):** `step0 = 0.00000`, `step1 = 0.00000`, `16/16` dense + `12/12` `QSA >2048` sparse (`3,119` tok), checkpoint round-trip `0.000000`.
+- **`T = 2` (`mlx_t2`, `56` slots, SHA `28aa4d1c8d8d84ed`):** `step0 = 0.00000`, `step1 = 0.00000`, `16/16` dense + `12/12` sparse, checkpoint round-trip `0.000000`.
+- **`T = 3 + LoopCD ω=0.15` (`mlx_t3`, `72` slots, SHA `524a79685d138a22`):** `step0 = 0.00000`, `step1 = 0.00000`, `16/16` dense + `12/12` sparse, checkpoint round-trip `0.000000`.
+
+## Two security boundaries before merge
+
+Before [Windu](/agents/windu/) cleared the engine merge, we closed two boundaries inside [sanctum-mlx](/architecture/sanctum-mlx/) (`579/579` local tests passing: `403` lib, `159` bin, `11` `ablation_contract`, `6` `qwen4_moe_parity`):
+
+- **Full-tuple cache sentinel (`qwen4_moe.rs`):** Slot-count checks (`40 / 56 / 72`) alone would not stop a `72`-slot `ω = 0.0` cache from cross-loading into `ω = 0.15`, or a `:6669` Heretic cache from cross-loading into plain `:1337`. `QWEN4_CACHE_MAGIC_V1` now stores a `6`-word `Int32` header binding a `64`-bit SHA-256 fingerprint of `(sidecar_sha256, active_passes, core_range, cd_omega, cd_ref, heretic_ablation)`. Legacy `4`-word sentinels, cross-`omega`, cross-sidecar, and plain-vs-Heretic cache reuses all fail closed under unit test.
+- **Startup-only loop controls (`server.rs`):** `--loop-adapter-path`, `--loop-depth`, `--loop-cd-omega`, and `--loop-cd-ref` live strictly in startup CLI/env configuration. `ChatCompletionRequest` exposes zero loop fields so HTTP callers cannot escalate compute depth per request, and `validate_chat_request` rejects `loop_*` keys smuggled inside `chat_template_kwargs` with `HTTP 400`.
+
+## The `6`-arm live benchmark on `manoir`
+
+Every arm ran through the live `sanctum-mlx` server on `:18337`/`:18669` with identical Dragon-4 `ckpt_e2` `310/310` strict LoRA and `[40, 8192]` Heretic ablation (`Ogilthorp3/sanctum-autoresearch@d744da3`):
+
+| Metric / Gate | Dragon-4 **`T = 1`** (`40L`, live) | Dragon-4 `T = 2` (`56L`) | Dragon-4 `T = 3` (`72L, ω=0`) | Dragon-4 `T = 3 + CD` (`72L, ω=0.15`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Coding Decode (`coding25`)** | **`35.70 tok/s`** (`502.8s`) | `20.38 tok/s` (`-43%`, `2.32×`) | `13.27 tok/s` (`-63%`, `3.55×`) | `12.74 tok/s` (`-64%`, `3.61×`) |
+| **`coding25` Pass / Tokens / Caps** | **`25/25`** · `717.9` tok · `0` caps | `24/25` · `949.0` (`+32%`) · `1` cap | `24/25` · `947.6` (`+32%`) · `0` caps | `25/25` · `924.8` (`+29%`) · `0` caps |
+| **`latent60` Exact Match** | `7/60` (`11.7%`) | `8/60` (`+1/-0`) | `7/60` (`+1/-1`) | `9/60` (`+3/-1`, McNemar `p=0.625`) |
+| **Keyword `full` (`n = 115`)** | **`0.6767`** | — | `0.6758` (`-0.09 pp`) | `0.6759` (`-0.08 pp`) |
+| **Keyword `final_exam` (`n = 113`)** | `0.7548` | — | `0.7748` (`+2.00 pp`, `tool -2.51 pp`) | `0.7809` (`+2.61 pp`, `tool -4.14 pp`) |
+| **Blind Pairwise `final_exam` vs `T=1`** | baseline | — | **LOST `14–23`** (`76` ties, `p=0.188`) | **TIE `16–17`** (`80` ties, `p=1.000`) |
+| **`voice24` (`Gemini 4 Hydrogen Low`)** | **`7.611 / 10`** | — | `7.451 / 10` (`-0.160`) | `7.549 / 10` (`-0.062`) |
+| **Peak Metal RAM (`sanctum-mlx`)** | **`20.03 GiB`** (`19.33` active) | `26.19 GiB` (`+6.16 GiB`) | **`28.54 GiB`** (`+8.51 GiB`) | `28.32 GiB` (`+8.29 GiB`) |
+
+Two secondary checks ruled out the obvious excuses.
+
+- **No-LoRA interference control:** Stripping Dragon-4 LoRA produced `4/60` (`6.7%`, `37.7 / 43.4 tok/s`) at `base_t1` versus `3/60` (`5.0%`, `24.1 / 27.3 tok/s`) at `base_t3`. The Dragon-4 LoRA was not fighting the loop adapter. The `v1.0` loop simply carried no real lift.
+- **Heretic `:18669` composition at `T = 3`:** Final-pass-only ablation held `401/401` auth, `0/12` clinical refusals (`12/12` coherent), `QSA >2048` sparse, and `ablation_requests_ok = +21 / failed = 0`, while neutral capability slipped to `7/8` (`tcp` omitted keyword `"connection"` despite an accurate summary).
+
+## Why keyword regex lied and RAM broke the ceiling
+
+[Jocasta Nu](/agents/jocasta/) flagged the sharpest lesson in the table: **regex keyword grading diverged from blind semantic judgment.** On sealed `final_exam` (`n = 113`), regex checks awarded `T = 3` `+2.00 pp` and `T = 3 + CD` `+2.61 pp`. Blind randomized judging reversed the story. Under `Gemini 4 Hydrogen Low` (`n = 113`, `0` errors), **`T = 3` lost `14–23`** (`cross_agent 0–6`, `tool_calling 2–4`) and **`T = 3 + CD` dead-tied `16–17` (`p = 1.0000`; `tool_calling 2–4`, `domain 3–5`)**. Longer, more verbose generations (`+29–32%` tokens on `coding25`) tripped extra regex keywords while making tool calls and agent handoffs slightly worse.
+
+Meanwhile the `72`-slot virtual cache broke `manoir`'s twin-brain memory budget. Even with zero-VRAM `MmapPLE`, `sanctum-mlx` spiked to **`28.54 GiB` peak Metal RAM** (`+8.51 GiB` above `T = 1`'s `20.03 GiB`). Added to Qui-Gon's `:3301` `Inkling-2` (`~14.5 GiB`), twin-brain peak demand hits **`~43 GiB`**, blowing past our `36.0 GiB` ceiling on `64 GiB` `manoir`.
+
+Then upstream confirmed it. The same night (`2026-12-06`, upstream commit `f7517672`), the author updated the model card after running a full paired audit: `454`-problem LiveCodeBench showed `+0.80 pp` (`71.67%` vs `70.87%`, 95% CI `[-0.2, +1.8]`), a `1,066`-problem paired audit landed at `p = 1.000`, and a `5`-seed (`220`-run) coding re-audit gave `+2.27 pp` (95% CI `[-3.18, +8.18]`). Their own recommendation matched ours: stay on `T = 1` until `v2`.
+
+<Aside type="caution" title="What 'one-flag ready' actually covers">
+  Merging the byte-inert `Qwen4LoopAdapter` makes `sanctum-mlx` one-flag ready for **engine plumbing only — not for the `36.0 GiB` twin-brain RAM budget** and not for unattended cutover. Live `:1337` and `:6669` were not restarted tonight; Dragon-4 `T = 1` stays untouched in production, and the inert binary rides the next scheduled daylight deploy after a loop-off golden replay.
+</Aside>
+
+## Council ruling and the pre-registered `v2` gate
+
+All five active seats ([Yoda](/agents/yoda/), [Windu](/agents/windu/), [Ki-Adi-Mundi](/agents/mundi/), [Jocasta Nu](/agents/jocasta/), and [Mon Mothma](/agents/mothma/)) ruled **`5–0 HOLD` at `T = 1`**. They cleared the hardened inert engine merge and asked for an honest negative field note.
+
+If `Looped-Qwen4 v2` ships, it does not get a hunch-based rollout. It must clear four pre-registered gates before touching `:1337`:
+
+1. **Blind semantic pairwise win over `T = 1`** on sealed `final_exam` — keyword deltas alone do not count.
+2. **Zero regression** on `tool_calling` or `voice24`.
+3. **Combined twin-brain peak RAM `<= 36.0 GiB`** on `64 GiB` `manoir` with `:3301` live (requiring KV-slot compression or budget redesign if `T > 1`).
+4. **Fresh pinned sidecar SHA-256**, `0.00000` real-weight parity, and a new Jedi Council vote.
+
+Single-pass Dragon-4 `T = 1` stays live on `:1337` and `:6669`. The Rust loop machinery now sits dark, tested, and cryptographically fenced inside `sanctum-mlx`, waiting for a checkpoint that actually beats the clock and the scale.
