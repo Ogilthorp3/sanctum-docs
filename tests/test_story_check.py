@@ -349,15 +349,15 @@ def test_cast_counts_match_their_sources():
     the doctrine must be updated in the same commit — not discovered later as
     prose that lies (audit 2026-07-31)."""
     import json
-    roster = json.loads((ROOT / "src/data/council-roster.json").read_text())
-    routed = len(roster["agents"])
+    roster = json.loads((ROOT / "src/data/council-roster-unified.json").read_text())
+    routed = sum(1 for a in roster["agents"] if a.get("layer") == "OpenClaw runtime")
     characters = len(list((ROOT / DOCS / "agents").glob("*.mdx")))
 
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
     m = re.search(r"\*\*Routed seats\*\*\s*\|\s*(\d+)", contributing)
     assert m, "Cast Constitution table missing its Routed-seats row"
     assert int(m.group(1)) == routed, (
-        f"CONTRIBUTING says {m.group(1)} routed seats; council-roster.json has {routed}")
+        f"CONTRIBUTING says {m.group(1)} routed seats; council-roster-unified.json has {routed}")
 
     m = re.search(r"\*\*Named characters\*\*\s*\|\s*(\d+)", contributing)
     assert m, "Cast Constitution table missing its Named-characters row"

@@ -514,8 +514,8 @@ was wrong, and no reader could tell.
 |-----|------:|-----|-----------------|
 | **Named characters** | 10 | Yoda, Windu, Qui-Gon, Mundi, Cilghal, Jocasta, Mothma, Ahsoka, Tommy, Wizard | one `.mdx` each in `agents/` |
 | **Council seats** | 7 | the above minus Ahsoka (satellite), Tommy (force-ghost) and Wizard (human) | `/architecture/agents/` |
-| **Routed seats** | 5 | Yoda, Mundi, Qui-Gon, Windu, Cilghal | `src/data/council-roster.json` — the only file that knows |
-| **Non-routed** | 2 | Jocasta (records), Mothma (ops) — real seats, no model assignment of their own | `/architecture/agents/` |
+| **Routed seats** | 5 | Yoda, Mundi, Qui-Gon, Windu, Cilghal | `src/data/council-roster-unified.json` (`layer: "OpenClaw runtime"`) — the only file that knows |
+| **Non-routed** | 2 | Jocasta (records), Mothma (ops) — real seats, CLI REPL layer | `src/data/council-roster-unified.json` (`layer: "CLI REPL"`) |
 
 Rules:
 
@@ -531,7 +531,7 @@ Rules:
 4. **Routed counts come from the JSON, never from memory** — same doctrine as
    [The Single-Roster Rule](#the-single-roster-rule). `tests/test_story_check.py`
    asserts the doctrine page's routed-seat count still matches
-   `council-roster.json` and that the named-character count matches the pages on
+   `council-roster-unified.json` and that the named-character count matches the pages on
    disk, so a champion swap or a new agent cannot silently make the prose lie.
 5. **Dated field notes are historical.** A 2026-06 note that says "nine agents"
    recorded what was true that night; leave it. Only evergreen pages are
