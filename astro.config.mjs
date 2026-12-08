@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-08 — Seven Seats, One Source of Truth', slug: 'operations/2026-12-08-seven-seats-one-source-of-truth' },
 								{ label: '2026-12-08 — The NSA Said Now, and the Cable Nobody Pulled', slug: 'operations/2026-12-08-the-nsa-said-now-and-the-cable-nobody-pulled' },
 								{ label: '2026-12-07 — The Real Lock, the Retired Arete, and Unsticking the Council', slug: 'operations/2026-12-07-real-lock-ark-and-council-unstick' },
 								{ label: '2026-12-07 — Verify Before You Loop (Qwen4 v1.0 Benchmark)', slug: 'operations/2026-12-07-verify-before-you-loop-qwen4-v1-benchmark' },

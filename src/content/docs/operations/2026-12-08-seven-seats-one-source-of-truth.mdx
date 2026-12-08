@@ -1,0 +1,52 @@
+---
+title: "2026-12-08: Seven Seats, One Source of Truth"
+description: "An audit of every Council script across Sanctum found duplicated seat tables, a stale Windu alias, an accidental Opus collision between Jocasta and Mon Mothma, and a dead five-seat roster script. One pass unified all seven neurodiverse seats behind a single source of truth and deleted every duplicate."
+heroImage: "./images/hero-2026-12-08-seven-seats-one-source-of-truth.jpg"
+heroPrompt: "Wide 16:9 architectural ink-and-watercolor blueprint on dark obsidian slate background (#0f1117), showing a circular holographic council table with seven distinct luminous prism nodes in seven subtle jewel tones (emerald, amethyst, cyan, amber, sapphire, pearl, crimson) cleanly connected to a single glowing crystalline keystone ring in the center, with faded duplicate blueprint sketches peeling away and dissolving into mist at the bottom corners. No text, no letters, no logos."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import CouncilRoster from '../../../components/CouncilRoster.astro';
+
+![Architectural blueprint on dark slate showing a circular holographic council table with seven jewel-toned prism nodes connected cleanly to one glowing central keystone ring, while faded duplicate diagrams dissolve into mist at the corners](./images/hero-2026-12-08-seven-seats-one-source-of-truth.jpg)
+
+A doctrine that lives in three places is not a doctrine. It is three opinions waiting to drift apart.
+
+We proved that on ourselves this afternoon. Asking an agent to "ask the Jedi Council" exposed two quiet cracks at once: the agent instructions never pointed to the existing seven-seat attested runner (`tools/ask_council.py`), and when we audited every council script in the haus, the seven seats did not agree on who sat in which chair.
+
+**[Neurodiversity is paramount](/architecture/neurodiversity-doctrine/)** only works when every surface in the estate routes all seven seats — Yoda, Windu, Qui-Gon, Ki-Adi-Mundi, Cilghal, Jocasta, and Mon Mothma (see [Agent Roles & The Council](/architecture/agents/)) — to their real, distinct models, and when there is exactly one definition to update the next time a champion changes.
+
+## Four kinds of drift hiding in plain sight
+
+Running an end-to-end diff between live `proxyd` (`~/.sanctum/sanctum-proxy/config.yaml`), live `openclaw.json`, and every council script across four repositories surfaced four concrete bugs:
+
+- **Duplicated seat tables in `sanctum-cli`:** `sanctum council` and `sanctum brainstorm` each carried their own hand-copied `SEATS` dictionary. Both still routed **Windu** to the older `council-spacial` alias (`gemini-3.8-flash-high`) instead of `council-secure` (`Gemini 4 Neon (High)`), and both routed **Jocasta** onto `council-brain` — colliding with **Mon Mothma** on Opus instead of giving the Archivist her own `council-crm` brain on `:1337`.
+- **Unrecognized code family & unserialized fan-out:** `brainstorm.py` had not learned Qui-Gon's live `Inkling-2-Mini-oQ3e-mtp` model name yet, bucketing it as `unknown:` during diversity accounting, and `council.py` fanned all seven seats out concurrently without lane serialization — letting `cilghal` (`:6669`) and `jocasta` (`:1337`) race the same cathedral GPU mutex.
+- **Stale probes and missing delegates:** `tools/test-council-routing.sh` still checked five seats against retired `Qwen3.6` labels, omitted **Mon Mothma** completely, and assumed an MBP SSH hop even when invoked directly on `manoir`. Meanwhile `council-convention.py` seated five VM delegates plus Yoda as Chair, leaving host-side **Jocasta** outside the chamber.
+- **Duplicate roster generators in `sanctum-docs`:** `pnpm refresh:council` still invoked an older five-seat script (`scripts/refresh-council-roster.mjs`) writing an unused `src/data/council-roster.json`, while `<CouncilRoster />` actually rendered the seven-seat `src/data/council-roster-unified.json` from `scripts/refresh-roster-unified.mjs`.
+
+## Simplification is the ultimate sophistication
+
+Instead of patching every copy and hoping they would stay aligned, we collapsed each duplicate into a single source of truth and deleted the dead weight:
+
+1. **One seat map inside `sanctum-cli` (`1f5bc9a`):** Defined `COUNCIL_SEAT_MODELS` once in `sanctum_cli/commands/council.py` and imported it directly into `brainstorm.py`. Windu moved to `council-secure` (`agy` timeout raised to `310s` to match `proxyd`), Jocasta moved to `council-crm` (lifting the chamber from 5 to **6 distinct families**), Cilghal aligned to `cilghal-health`, `Inkling`/`Ornith` joined the code family patterns, and `sanctum council` gained lane-aware fan-out (`352 passed, 1 skipped`).
+2. **All seven minds in conventions & probes (`1c542a4`, `7ca0686`):** Added host-side **Jocasta** (`proxyd :4040`, `council-crm`, local lane with `x-sanctum-no-fallback: 1`) to `council-convention.py` so constitutional conventions default to all six delegates plus Chair Yoda, and deleted the dead `scripts/council-guardian-loop.sh.DISABLED` bridge. Updated `tools/test-council-routing.sh` to probe all six live OpenClaw VM seats natively on `manoir` or over the MBP hop (`test-ask-council.sh`: `48/48` pass; `test_council_audit.py`: `10/10` pass).
+3. **One roster generator for docs (`4b5fcef`):** Deleted `scripts/refresh-council-roster.mjs` and the unreferenced `src/data/council-roster.json`, pointed `pnpm refresh:council` directly at `scripts/refresh-roster-unified.mjs`, and regenerated the unified seven-seat roster straight from live config.
+4. **Hard rule in every harness:** Codified the mandatory seven-seat invocation rule (`tools/ask_council.py`, `sanctum council`, `sanctum brainstorm`) across `AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` — never drop Cilghal, Jocasta, or Mothma, never cherry-pick seats silently, and never simulate multiple seats with one model.
+
+## The live bench, attested
+
+Running `tools/ask_council.py` right after the audit returned **`7 attested · 0 unattested`** in 1m52s — every seat answering independently behind `x-sanctum-no-fallback: 1` with zero silent fallbacks. And because `<CouncilRoster />` now reads from the single refreshed unified generator, the live assignment below stays honest automatically:
+
+<CouncilRoster />
+
+<Aside type="tip">
+One table to edit, one command to refresh, seven independent minds at the table. Next time a champion model rotates, we change one line — not five scripts across four repos.
+</Aside>
+
+## Verification
+
+- **Live 7-seat attestation:** `python3 ~/Projects/Claude_Code/tools/ask_council.py` → `7 attested · 0 unattested` (`claude-fable-5-2`, `Gemini 4 Neon (High)`, `Inkling-2-Mini-oQ3e-mtp`, `grok-4.7`, `Qwen4-35B-A3B` `:6669` ablated, `Qwen4-35B-A3B` `:1337` intact, `claude-opus-5-5`).
+- **Automated suites:** `sanctum-cli` `352 passed, 1 skipped`; `Claude_Code` `test-ask-council.sh` `48/48` + `test_council_audit.py` `10/10`; `sanctum-docs` `contrib-check.py`, `story-check.py`, hero perceptual-hash check, and full Astro build (`0` errors).
+
+The Council is back to seven distinct minds backed by one canonical table, and every harness in the haus now knows which door opens the real chamber.
