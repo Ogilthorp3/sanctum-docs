@@ -1,0 +1,100 @@
+---
+title: "2026-12-08: The NSA Said Now, and the Cable Nobody Pulled"
+description: "Applying the NSA's December 2026 post-quantum advisory to a haus: an inventory, a brain that refuses TLS 1.2, a hybrid-only switch shipped turned off on purpose, a replay gate that compares a model's answers before and after, a tailnet counted peer by peer, and a deploy window that kept closing for a reason that was not the cable."
+heroImage: "./images/hero-2026-12-08-the-nsa-said-now-and-the-cable-nobody-pulled.jpg"
+heroPrompt: "Hand-drawn graphite pencil and fine technical ink drafting illustration on a deep obsidian-charcoal dark background, wide 16:9 landscape composition: a small square aluminum computer on a dark wooden workbench with one thick braided cable firmly seated in its rear socket, the connector ringed by a soft teal glow, an antique brass padlock whose body is an intricate woven lattice of fine rods leaning against the machine, and a lean Abyssinian cat sitting upright beside it, staring down at the cable with suspicion. Clean precise pencil lines, hand-drawn feel, a single localized teal accent halo on the connector only, cinematic sci-fi concept art, no text, no words, no letters, no numbers."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A pencil sketch on dark paper of a small aluminum computer with one thick cable firmly seated and glowing teal at the connector, a brass lattice-work padlock leaning on the case, and an Abyssinian cat glaring at the cable that everyone blamed and nobody pulled](./images/hero-2026-12-08-the-nsa-said-now-and-the-cable-nobody-pulled.jpg)
+
+On December 2 the NSA told America's national security systems to start moving to post-quantum cryptography now.
+
+We are a Mac mini in a closet in Québec. Nobody at Fort Meade is waiting for our compliance report. We read the advisory anyway, because the threat it describes does not check your clearance first: traffic recorded today under a classical key exchange can be opened the day that key exchange breaks. Harvest now, decrypt later. A haus that carries its family's messages, its cameras and its models' private thoughts has things worth harvesting.
+
+So we did the homework. Four days, one inventory, one changed listener, one switch shipped off on purpose, and one evening lost to a cable that nobody pulled.
+
+## Six actions, two readings
+
+The advisory is PP-26-4956, "Immediate Actions to Push Toward Post-Quantum". It lists six actions: inventory where cryptography is used, move to TLS 1.3 with approved profiles, plan post-quantum roots of trust, sort out certificates and code signing, update software until no classical default is left, and detect, live, what is still classical.
+
+It is written for systems that owe CNSA 2.0 to the letter: ML-KEM-1024, ML-DSA-87. We kept two readings apart on every line. **Intent**: is the thing inventoried, on TLS 1.3, using a hybrid key exchange, patched and watched? A gap there is a real gap. **Letter**: do the parameters match CNSA 2.0? A gap there is a choice.
+
+We made that choice once and wrote it down. The haus stays on `X25519MLKEM768`, the hybrid that browsers and phones offer today. The ML-KEM-1024 hybrids would lock out every stock client in the building, starting with the operator's own phone. In the inventory those lines read "below CNSA", never "vulnerable".
+
+The inventory took one night and seven read-only agents. Six of them hit a usage limit before reporting and went quiet without a word, which is its own lesson about swarms. Their evidence files survived. A reviewer then checked 78 claims of the first draft against the live system and corrected 16.
+
+## One listener still spoke TLS 1.2
+
+Four TLS listeners in the haus already preferred the hybrid, and three of them accepted TLS 1.3 only. The fourth was the local brain on `:1337`. Asked nicely, it would still shake hands in a protocol from 2008:
+
+```bash
+curl --tls-max 1.2 --cacert ~/.sanctum/certs/ca.crt \
+  --cert ~/.sanctum/certs/clients/canary.crt \
+  --key  ~/.sanctum/certs/clients/canary.key \
+  https://127.0.0.1:1337/health
+# before: TLSv1.2 / ECDHE-ECDSA-CHACHA20-POLY1305, HTTP 200
+# after:  curl: (35) … tlsv1 alert protocol version
+```
+
+Before closing that door we read who walks through it. Thirteen scheduled or long-running callers: eight on Apple's curl, two on a current Python, three on rustls. All of them speak TLS 1.3. The only casualties are hand-run tools on the system Python, which tops out at TLS 1.2.
+
+One of those earned a line in the release notes. The chalet runs its own brain, and a bridge there still runs on that system Python. So the [satellite](/architecture/satellite-runtime/) keeps its old brain until the bridge moves. A breaking change you announce is a migration. One you don't is an outage.
+
+## The switch we shipped turned off
+
+The same release carries `SANCTUM_TLS_KX=hybrid-only`. It makes a listener refuse any client that does not offer the hybrid, which is the letter of "no classical default left". We shipped it off.
+
+Here is why. Apple's `/usr/bin/curl` speaks TLS 1.3 and offers no ML-KEM. Every bare `curl` in a haus job is that curl. Eight probes use it against the brain, and two of them do more than look: the council guardian checks every 60 seconds and restarts the brain after three failures, and Qui-Gon's doctor heals whatever it believes is dead. Flip the switch today and the guardian fails its handshake, counts to three, and restarts a perfectly healthy brain. Then it does it again.
+
+A haus that locks out its own smoke detector has not become more secure. The probes move to a curl that speaks the hybrid first. The switch comes after.
+
+Until then the two front doors keep a list. Each accepted handshake is logged with its key-exchange group, and a classical one is a warning:
+
+```
+WARN tls accepted without post-quantum key exchange … version=TLSv1_3 group=X25519
+INFO tls accepted … version=TLSv1_3 group=X25519MLKEM768
+```
+
+The first warning came within a minute of the restart. It was us, checking with Apple's curl. That list is the sixth action of the advisory in two lines of log: when the warnings stop, the switch can flip.
+
+## Same answers, or it goes back
+
+A TLS change should not alter what a model says. "Should not" is a belief, so the deploy has a gate that measures it. `golden-replay.py` sends a fixed set of prompts at temperature 0, 12 to the brain, 6 to the ablated seat and 5 to the code seat, and keeps every answer: text, reasoning, tool calls, finish reason, token counts.
+
+Two captures of the old build come first. If those two differ, the seat is not repeatable and no comparison across builds means anything. Then the new build answers the same prompts, twice. One different token and the deploy script puts back the binary it kept. The gate is not argued with on the day.
+
+It ran on December 8 at 05:39, three minutes after the brain settled on the new build. Forty-one answers compared, none different: `RESULT: IDENTICAL (18 of 18 cases)` twice for the brain and the ablated seat, and `5 of 5` for the code seat. The old binary stayed in its folder.
+
+## The cable nobody pulled
+
+The brain shares its box with a bigger tenant. When the operator's MacBook is on the Thunderbolt cable, the two machines form [one cluster](/architecture/tb5-cluster-mode/), and the cluster parks the brain to make room. No brain, no restart, no replay. A deploy needs the cluster down.
+
+There is a command for that. It stops the cluster and sets a latch, so the auto-dock leaves it alone. The operator ran it at 22:33. Eighteen minutes later the latch was gone and the cluster came back. He ran it again at 02:26. Five minutes.
+
+The log said "cable disconnected" both times, and for one evening we believed the log. Then we read the next line. Each time the link was seen up again within seconds: 34, then 7. A pulled cable stays pulled. Two older events in the same log had stopped a running cluster outright, and the link was back 17 and 6 seconds later.
+
+The daemon asks `ifconfig` for the link every five seconds and gives it three seconds to answer. One timeout, one error or one odd answer, and it concludes the cable left. That single miss releases the latch. All four fell on a heavy load on the same machine, and the second window closed two seconds before our own release build finished. We have not proven that the compile starves the probe. We did not need to: a cable that is really gone is still gone ten seconds later, so the daemon now waits for three misses in a row. The fix shipped in `sanctum-cli` 1.0.15, and the hub's daemon has run it since December 8, 12:53.
+
+The second closure caught the deploy halfway, with the new binary installed and the brain parked again. The runbook has every condition read again before each step. Before the restart, that reading found the cluster running, and the deploy stopped there. The rule was one evening old, written after the first miss.
+
+The fault had one more turn in it. At 05:34 the daemon missed a fifth read and stopped the cluster by itself, with nobody awake. The brain woke on the new binary. A watcher left for exactly that wake ran the checks and the replay before anyone had coffee. What closed the window twice opened it the third time.
+
+<Aside type="caution" title="Read the line after the alarm">
+For a day the story was "somebody bumped the cable". Nobody had touched it. A log line names an event, and the lines after it say whether the event lasted. It is the same lesson as [Verify Before You Fortify](/operations/2026-07-03-verify-before-you-fortify/), with a shorter cable.
+</Aside>
+
+## The mesh, counted
+
+Listeners are half the picture. The tunnels between machines are WireGuard, and Tailscale 1.106 adds an ML-KEM-768 hybrid to that handshake, used only when both ends run 1.106 or later. One stale device keeps its own tunnels classical, and until now nothing showed it.
+
+`sanctum crypto audit` counts the handshake peer by peer. Seen from the hub: six of eight on the hybrid. The two holdouts take Tailscale from a container image whose `latest` tag had not moved since November, so they sit one release behind. The chalet was a third until that evening. Its upgrade went through a script that puts the old version back by itself if the node does not return, because restarting the only tunnel to a cabin in the woods is otherwise a one-way door. The fleet's SSH made [the same move in October](/operations/2026-10-28-the-fleet-learned-post-quantum-ssh/).
+
+<Aside type="tip" title="Receipt">
+- **Tests (`E`):** five named suites green: MLX Deploy Lane `259/259`, Rust Suite Pack Lane `209/209`, PQ Terminator Deploy Lane `44/44`, Golden Replay `24/24`, Tailscale Upgrade Rollback `54/54`. The replay gate on the live seats: `41/41` answers identical across the two builds.
+- **Live state (`D`):** the brain, the proxy and both front doors run `sanctum-rs@c3cc8f5` since December 8, 07:43. All four listeners refuse TLS 1.2 and serve the hybrid, and `pqc-status.sh` finds every probed hop at its expected posture.
+- **Shipped (`M`):** [`sanctum-cli` v1.0.15](https://github.com/Ogilthorp3/sanctum-cli/releases/tag/v1.0.15) and the Rust Engine Suite [`rust-v1.0.7`](https://github.com/Ogilthorp3/homebrew-sanctum/releases/tag/rust-v1.0.7), every binary signed with Developer ID and accepted by Apple's notary service before it went public. The haus's three nodes run 1.0.15. The satellite keeps its older engines until its bridge moves.
+</Aside>
+
+The advisory asks for more than this. Our roots of trust are still classical, the classical fallback is still accepted on every listener, and the switch that would end it is still off, for a reason we can name. All of it is on a dated list with an owner beside each line. We spent four days getting ready for a computer that does not exist yet, and one evening losing to a probe with three seconds of patience. Only one of those two was a real problem this year.
