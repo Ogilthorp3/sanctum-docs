@@ -1,0 +1,65 @@
+---
+title: "2026-12-08: Three Rooms and One Record"
+description: "When a founder splits diligence across a public Notion tree, a live spreadsheet, and partner email attachments, the fifteen-minute cloud watcher walks all three and files every change once onto the shared library and the CRM record."
+heroImage: "./images/hero-2026-12-08-three-rooms-and-one-record.jpg"
+heroPrompt: "Hand-drawn silver-graphite pencil and fine technical white/chalk drafting illustration on a deep obsidian-charcoal black paper background, wide 16:9 landscape composition: three arched study alcoves on the left (an open notebook, a ruled spreadsheet ledger, and a mail tray of sealed envelopes) feeding crisp sheets along slender rails into one central archival card-catalog cabinet beneath a fifteen-minute clockwork escapement gear, with a single localized warm amber accent glow around the central cabinet intake slot only. Clean precise hand-drawn pencil lines, dark background, no text, no words, no letters, no numbers."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn silver-graphite pencil sketch on obsidian-charcoal paper showing three arched study alcoves—an open notebook, a ruled ledger sheet, and a tray of wax-sealed mail—feeding crisp pages along slender rails into one central card-catalog cabinet glowing warm amber beneath a clockwork escapement](./images/hero-2026-12-08-three-rooms-and-one-record.jpg)
+
+Founders do not keep diligence in one tidy folder anymore. They scatter it.
+
+One team closes its round. Its watched folder comes off the clock. The next team hands you three moving surfaces at once: a fifteen-page public Notion tree, a live Google Sheet that shifts on a Friday afternoon with no warning email, and two redacted reference transcripts sent straight to three partners' inboxes on Monday morning. Leave any lane unwatched and the CRM record goes stale before lunch. It is the exact cousin of the browser trap in [The Deck That Printed as One Page](/operations/2026-12-01-the-deck-that-printed-as-one-page/). Jocasta hates stale archives, and she has a point.
+
+So we retired the finished room. Then we taught the work CLI's fifteen-minute cloud watcher to walk all three lanes and keep both the shared library and the CRM record aligned on their own.
+
+## 1. Public Notion trees and duplicate page titles
+
+A public Notion dataroom has no zip button for a headless worker. Checking only the root page's timestamp misses edits buried inside a child block.
+
+The new Notion source walks the page chunk graph from the root UUID, collects every subpage in reading order, and takes the maximum `last_edited_time` across every block on the page. Real datarooms also repeat page titles. Two sibling pages with the same name would clobber each other in staging. Numeric prefixes keep every rendered Markdown file distinct.
+
+## 2. Live spreadsheets that change without an email
+
+A shared Google Sheet is not a static file. Drive reports zero bytes for it. Two readers also want two different artifacts: an `.xlsx` workbook to inspect cell formulas, and a `.pdf` snapshot to read on a tablet.
+
+Tracking a single spreadsheet by `file_id` now emits two virtual targets (`::xlsx` and `::pdf`) tied to Drive's `modifiedTime`. Inside the unattended cloud function—or on `manoir`, where no local `rclone` Drive remote sits on disk—the source falls back to the OAuth refresh token in the cloud token vault. Forty minutes after deployment, an analyst on the other side pushed eighteen revisions to the live model. Nobody sent an email. The next hourly sweep caught the new `modifiedTime`, exported both formats to the shared library, and filed the dated workbook and PDF onto the CRM record in sixteen seconds.
+
+## 3. One email across three inboxes, filed once
+
+Founders do not title diligence mail `"Quarterly Investor Update"`. A keyword filter built for quarterly reporting skips the Monday message carrying customer reference notes. Worse, when three partners sit on `To:` and `Cc:`, a naive sweep uploads every attachment three times.
+
+The deal-mail sync groups tracked rooms by deal folder, sweeps recent messages from configured founder domains across the partners' mailboxes, and collapses multi-partner copies by sender, date, and normalized subject before touching a single byte:
+
+- **Windu's byte and filename gates:** inline signature graphics (`image001.png`), calendar invites, HR or payroll filenames, and payloads whose header bytes fail `%PDF-`, `PK\x03\x04`, or OLE compound checks are refused before upload.
+- **Jocasta's two-surface idempotency:** valid documents mirror into `From Co/Mail Attachments/` in the shared library and upload onto the CRM company record only after checking existing filenames and byte lengths.
+- **Deduplicated CRM notes:** both deal emails and dataroom syncs write deterministic markers into their notes. Re-running a sweep with `--since` produces zero duplicate notes and zero duplicate files.
+
+<Aside type="caution" title="Permanent CRM uploads deserve real byte checks">
+Uploading a corrupt or duplicate attachment to a shared folder is annoying; uploading one to a CRM record that treats entity files as append-only history is permanent clutter. Checking magic bytes and existing file metadata before every `POST` keeps automated filing boring.
+</Aside>
+
+## 4. Partner laptops without SSH
+
+Keeping the record fresh solves half the week. Running the multi-family stress-test from a partner's laptop solves the other half.
+
+Partners do not hold SSH keys to `manoir` or tenant-wide directory secrets, and they should not have to install LibreOffice by hand. The new `invest` module on `sanctum-gateway` (`fbc2f7a`) puts asynchronous council dispatch, zero-tool structured synthesis, and isolated-profile PDF rendering behind Cloudflare Access service tokens and a dedicated `SanctumHMAC v1` key. One pasted bundle verifies live health before touching Keychain, resolves active CRM records ahead of duplicate stubs, and drives the entire pipeline over HTTPS without opening a single shell session.
+
+## What EETISMAD looks like here
+
+The command bar follows [Engineering Discipline](/architecture/engineering-discipline/):
+
+| Letter | Evidence |
+|--------|----------|
+| Everything E2E Tested | `uv run pytest tests/test_dataroom_deal_sync.py tests/test_partner_invest_bridge.py` (`9,183 passed` in the work CLI checkout), `166 passed` in `sanctum-gateway`, and live strict partner-mode E2E run over the Zero-Trust gateway |
+| in Sanctum-docs | This field note, plus the Dataroom and Zero-SSH partner gateway rows on [Engineering Discipline](/architecture/engineering-discipline/) |
+| Merged | `sanctum-gateway` `fbc2f7a` and work CLI `b51a311` on `main` |
+| And Deployed | Cloud function `dataroom_tick` verified live (hourly `full_sweep: true` in `3.99 s` plus live capture of an eighteen-revision spreadsheet edit), `sanctum-gateway` live with `invest` module, and signed notarized partner `.pkg` published |
+
+```bash
+uv run pytest tests/test_dataroom_deal_sync.py tests/test_partner_invest_bridge.py
+```
+
+Three rooms can move on their own schedules now, and any partner laptop can interrogate them without an SSH key. The shared library and the CRM record only ever see one clean history.
