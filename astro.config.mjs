@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-07 — The Real Lock, the Retired Arete, and Unsticking the Council', slug: 'operations/2026-12-07-real-lock-ark-and-council-unstick' },
 								{ label: '2026-12-07 — Verify Before You Loop (Qwen4 v1.0 Benchmark)', slug: 'operations/2026-12-07-verify-before-you-loop-qwen4-v1-benchmark' },
 								{ label: '2026-12-05 — Six Layers of Glass, One Basement in 1993', slug: 'operations/2026-12-05-six-layers-of-glass-one-basement-in-1993' },
 								{ label: '2026-12-04 — The Ghost MAC That Paged at Noon', slug: 'operations/2026-12-04-the-ghost-mac-that-paged-at-noon' },

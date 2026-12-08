@@ -1,0 +1,54 @@
+---
+title: "2026-12-07: The Real Lock, the Retired Arete, and Unsticking the Council"
+description: "Closing six late-night operational gaps on manoir: reclaiming 90 GiB by archiving retired Arete-27B and caches to the Ark, enforcing an out-of-band owner code lock inside quigon-forge, fixing untracked diffs, unsticking Windu and Yoda's message tool, stopping VM OOM kills, and eliminating a CRM false alarm."
+heroImage: "./images/hero-2026-12-07-real-lock-ark-and-council-unstick.jpg"
+heroPrompt: "Hand-drawn graphite pencil and fine technical ink drafting illustration on a deep obsidian-charcoal dark background, wide 16:9 landscape composition: an antique precision brass-and-steel mechanical tumbler lock with a single machined copper keyway resting on a dark drafting table beside a riveted archival vault chest holding neatly stacked dark crystalline cylinders and an analog brass vacuum-pressure dial gauge whose needle sits steadily in the lower green-silver safe arc. Fine architectural cross-hatching, subtle chalk construction lines, crisp monochrome silver-graphite palette with restrained warm copper and muted verdigris-silver ink highlights. Strictly zero text, zero letters, zero digits, zero labels, no people, no animals, no logos."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![A hand-drawn graphite pencil and technical ink drafting illustration on deep obsidian-charcoal showing a precision brass-and-steel mechanical tumbler lock with a copper keyway beside a riveted archival vault chest holding stacked dark crystalline cylinders and an analog brass vacuum-pressure dial gauge](./images/hero-2026-12-07-real-lock-ark-and-council-unstick.jpg)
+
+Six faults collided in one Signal thread.
+
+Disk headroom on `manoir` fell from `83.5 GiB` free at `21:06` to `78 GiB` (`91.5%` used) by `22:27`. Qui-Gon's forge seat could not locate its own server code and returned blank diffs for new files. Windu answered seven consecutive audit requests with an unrelated private Wi-Fi address proposal while the Council gateway OOM-killed three times in fifteen minutes. Meanwhile, a CRM alert warned that iMessage ingest was down when it was fresh to the minute.
+
+We verified every claim from disk before changing a single byte. All six gaps closed in one coordinated host-and-VM pass, backed by `200/200` passing tests across four repositories.
+
+## 1. Disk headroom: `+90 GiB` reclaimed, Arete retired to the Ark
+
+No runaway download caused the evening drop. `sysctl vm.swapusage` and `/System/Volumes/VM` exposed seven new `1 GiB` swapfiles allocated between `22:10` and `22:28` under memory pressure. All three scheduled hygiene jobs (`haus.sanctum.ssd-archiver`, `haus.sanctum.log-rotate`, `haus.sanctum.backup`) were loaded and exiting `0`, and `/Volumes/Ark` was mounted with `2.0 TiB` free.
+
+The archiver had stayed idle on Dec 6–7 for one simple reason. Retired `Arete-27B-4bit` (`15.0 GiB`), its `Qwen3.8-27B-DFlash2` drafter (`3.6 GiB`), and its `arete-dragon3` LoRA (`445 MiB`) were still pinned in `protected_paths` after the [Dec 4 Dragon-4 Qwen4 cutover](/operations/2026-12-04-dragon4-the-fourth-stream-and-twin-brains/), while `~/Projects/sanctum-rs/target` held `53 GiB` of Rust debug and build intermediates.
+
+- **Safe rebuildable cache cleanup (`+46 GiB`):** removed `sanctum-rs/target/{debug,release/build}` and `sanctum-rs-wt-pqc-tls/target/debug` while preserving live `target/release/sanctum-server` (`PID 15230`), pruned Homebrew (`2.7 GB`), `uv` (`1.2 GiB`), `npm`, Telegram cache, idle GitHub runner `_update` folders, and retired Claude CLI binaries (`2.1.322/336/337`).
+- **Verified archival to `/Volumes/Ark` (`+33.3 GiB`):** unpinned retired Arete assets in `config/ssd-archiver.yaml`, added `retired-model-adapters` (`~/models/adapters/*`) and `historical-snapshots` rules, and fixed a read-only removal bug in `scripts/ssd-archiver.py` where `0555`/`0444` sealed adapter directories raised `PermissionError` inside `shutil.rmtree` after successful SHA-256 verification on Ark.
+- **Disk headroom watch landed:** merged the approved `HAUS_PULSE_DISK_WARN_FREE_GIB` (`150 GiB` floor) amber watch into `scripts/haus-pulse.py`, raising free space on `manoir` from `78 GiB` (`91.5%` used) to `168 GiB` (`82%` used).
+- **Log rotation gaps closed:** added `~/.sanctum/logs/ha-gateway` (`38 MB → 160 KB` gzipped) and `~/Library/Logs/Sanctum` to `TRUNCATE_LOG_DIRS` in `scripts/sanctum-log-rotate.sh`, and tracked `config/newsyslog/sanctum-castellan.conf` for root-owned `/var/log/sanctum/castellan.log`.
+
+## 2. The real lock & fixing blank forge diffs
+
+Qui-Gon's propose seat could not see `quigon_forge_mcp_server.py` by design. Invariant #2 puts the forge MCP server on `DENIED_NAME_GLOBS` so no VM agent can read or weaken its own approval gate. Host-side edits in `Ogilthorp3/sanctum-config@1a9acf0` closed three forge gaps at once:
+
+1. **Out-of-band idea-build lock (`forge_submit_idea`, `forge_approve_idea`, `forge_list_ideas`):** `forge_create_task` now requires a single-use `idea_id` backed by a salted SHA-256 out-of-band code verified on `manoir` via Force Flow (`approve-idea <idea_id> <CODE>`, 3-strike lockout, 7-day TTL, one task per approved idea). Any inter-session agent message — including `"Yoda OK"` — is refused in code before a worktree is ever created.
+2. **Untracked new files in `forge_diff` + `-uall` denylist fix:** `forge_diff` previously ran only `git diff --no-ext-diff`, returning an empty string whenever a task added brand-new files (`idea-state-fence-121450`). It now appends unified `--no-index` diffs for non-denied untracked files, and `_worktree_changed_files` passes `-uall` to `git status --porcelain` so new subdirectories cannot hide denied filenames from `_enforce_worktree_denylist`.
+3. **Self-check fence landed cleanly (`Ogilthorp3/openclaw-skills@36285a3`):** wired `code-forge/tools/idea-state-guard.sh`, fixed two test-harness bugs (`$SCRIPT_DIR` path resolution in `tests/run_tests.sh` and `set -e` early-exit in `test-idea-state-guard.sh`), updated `openclaw-skills`'s forge `test_cmd` to execute both `screen-time/tests` (`125/125`) and `tests/run_tests.sh` (`14/14`), and synced the verified files to the VM.
+
+## 3. Stopping VM OOM kills, unsticking Windu, and restoring Yoda's `message` tool
+
+Three VM failures were amplifying each other. Fixing only one would have left the Council looping.
+
+- **Gateway OOM kills (`22:19:14`, `22:23:15`, `22:33`):** `sanctum-vm` stayed inside its `4 GiB` `capacity.yaml` RAM budget, but its `2 GiB` swapfile sat `99.7%` full (`6.6 MiB` free) whenever `openclaw-gateway` spiked to `3.4 GiB` across `22` workers. Adding a persistent `4 GiB` `/swapfile2` (`6.0 GiB` total swap, `4.4 GiB` free) stopped OOM kills with zero host RAM impact.
+- **Windu's 7-turn repetition loop:** `agent:windu:main` had grown to `60k` tokens (`240 KB`) and locked into repeating its Dec 4 Private Wi-Fi Address morning idea on every `[Inter-session message]` (`tool_calls=0`). Resetting `agent:windu:main` dropped context to `0/200k`; a live post-reset check immediately called `quigon-forge__forge_list_tasks` (`4` tool calls, `0` failures) and reported `0` open tasks.
+- **Yoda's missing `message` tool:** under `agents.defaults.sandbox.mode = "all"`, OpenClaw's `DEFAULT_TOOL_ALLOW` omits `"message"`. Adding `"message"` to `tools.sandbox.tools.alsoAllow` while explicitly denying `"message"` on every non-Yoda seat (`windu`, `quigon`, `cilghal`, `mundi`, `mothma`) restored Yoda's Signal wake-turn path exclusively to the Grand Master (`tool_describe("message")` and `tool_describe("quigon-forge__forge_approve_idea")` both verified `YES` live), paired with updated `PROPOSE.md` and `workspace/AGENTS.md` (`Ogilthorp3/manoir-nepveu@e008bcd56`).
+
+## 4. Eliminating the CRM `no notes-to-self` false alarm
+
+iMessage ingest was never down. `sanctum-crm status` confirmed `185,191` rows, fresh at `21:50`. `sanctum_crm/notes.py` had paged `"the iMessage ingest may be down"` whenever `self_rows_last_days(7) == 0`, even while ordinary iMessages arrived continuously. Adding `imessage_rows_last_days()` gates the warning on actual ingest staleness (`self7 == 0 and imsg7 == 0`), verified with `43/43` pytest passes (`Ogilthorp3/sanctum-crm@a4ab1f7`).
+
+<Aside type="tip" title="Receipt">
+- **Tests (`E`):** `200/200` passing (`4/4` `test_quigon_forge_mcp.py`, `6/6` `test_ssd_archiver.py`, `8/8` `test-yoda-canary-ssh.sh`, `125/125` `screen-time/tests`, `14/14` `test-idea-state-guard.sh`, `43/43` `sanctum-crm` notes pytest) plus live Windu and Yoda tool checks.
+- **Live state (`D`):** `manoir` `/` `78 GiB → 168 GiB` free (`91.5% → 82%` used); `/Volumes/Ark` `2.0 TiB` free (`33.3 GiB` newly archived with SHA-256 manifests); VM swap `2.0 GiB → 6.0 GiB`.
+</Aside>
+
+Every gate now fails closed on `manoir`, not on an agent's promise. Disk headroom sits safely above the new `150 GiB` floor, the Ark holds Arete beside its predecessors, and the Council starts tomorrow morning with clean context and working tools.
