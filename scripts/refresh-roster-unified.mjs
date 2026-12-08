@@ -16,7 +16,7 @@ const ORDER_RT = ["main", "mundi", "quigon", "windu", "cilghal"];
 // Gemini 4 Carbon High) and council-heretic (:6669 refusal-ablated 27B).
 const DELIBERATION_SEAT_OVERRIDES = {
   windu: "council-tiered/council-secure",
-  cilghal: "council-tiered/council-heretic",
+  cilghal: "council-local/cilghal-health",
 };
 
 function loadOpenClaw() {
@@ -197,7 +197,7 @@ const CLI_SEATS = [
     label: "Jocasta",
     role: "Keeper of records — iMessage, Calendar, Contacts, Mail, CRM, tech-lookout; answers from what is written.",
     seat: "council-crm",
-    note: "Dense 27B fine-tuned on the Memory Vault — the archivist's own mind.",
+    note: "Local cathedral model — the archivist's own mind.",
   },
   {
     id: "mothma",
