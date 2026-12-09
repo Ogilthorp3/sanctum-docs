@@ -1,6 +1,6 @@
 ---
 title: "2026-12-08: The NSA Said Now, and the Cable Nobody Pulled"
-description: "Applying the NSA's December 2026 post-quantum advisory to a haus: an inventory, a brain that refuses TLS 1.2, a hybrid-only switch shipped turned off on purpose, a replay gate that compares a model's answers before and after, a tailnet counted peer by peer, and a deploy window that kept closing for a reason that was not the cable."
+description: "Applying the NSA's December 2026 post-quantum advisory to a haus: an inventory, a brain that refuses TLS 1.2, a hybrid-only switch shipped turned off on purpose, a replay gate that compares a model's answers before and after, a tailnet counted peer by peer, a gateway that ran from its build folder, a log rotation that lost a day of evidence, and a deploy window that kept closing for a reason that was not the cable."
 heroImage: "./images/hero-2026-12-08-the-nsa-said-now-and-the-cable-nobody-pulled.jpg"
 heroPrompt: "Hand-drawn graphite pencil and fine technical ink drafting illustration on a deep obsidian-charcoal dark background, wide 16:9 landscape composition: a small square aluminum computer on a dark wooden workbench with one thick braided cable firmly seated in its rear socket, the connector ringed by a soft teal glow, an antique brass padlock whose body is an intricate woven lattice of fine rods leaning against the machine, and a lean Abyssinian cat sitting upright beside it, staring down at the cable with suspicion. Clean precise pencil lines, hand-drawn feel, a single localized teal accent halo on the connector only, cinematic sci-fi concept art, no text, no words, no letters, no numbers."
 ---
@@ -111,3 +111,29 @@ Listeners are half the picture. The tunnels between machines are WireGuard, and 
 </Aside>
 
 The advisory asks for more than this. Our roots of trust are still classical, the classical fallback is still accepted on every listener, and the switch that would end it is still off, for a reason we can name. All of it is on a dated list with an owner beside each line. We spent four days getting ready for a computer that does not exist yet, and one evening losing to a probe with three seconds of patience. Only one of those two was a real problem this year.
+
+## Annex: three more off the list
+
+Between 23:30 and a little after midnight, three more lines came off that list. Two of them were faults nobody had gone looking for.
+
+### The gateway nobody installed
+
+The brain has a front desk: a small router on `:8055` that passes each request to the right model. Going through the binaries for the inventory, we found it was the only running service whose executable sat inside a Rust build folder. No installed copy, no record of the build. Every release build in that folder changed what the job would run at its next start, and on December 8 two of them did, at 07:58 and again at 23:18. Nothing broke, because nothing restarted. That is luck, not a deploy.
+
+It now has the lane the other three services have. One script writes its binary, and it refuses a build that is unstamped, dirty or unpushed. It starts the new build and the old one on a spare port first, with the job's own arguments, then follows the new process through a launchd respawn for up to 50 seconds before it believes the restart. Each install leaves a manifest in the haus's config repo, and the binary itself stays out of git, for [the reason September taught us](/operations/2026-09-11-the-binary-that-came-back/). A sentinel reads the file, the manifest and the running process every 15 minutes and pages when they disagree. And when there is no installed copy, the launcher now refuses to start instead of running whatever the build folder holds: exit 78, one line saying why, and a page from the sentinel on its next pass.
+
+Checking the router turned up a second fault. It asks for a bearer token on its model endpoints only when it has one, and the token file it reads was not there. Any process on the machine could call it. The operator's MacBook still had its copy. That copy went back in place, the two files matched by hash, and nobody printed the token along the way. Since 23:44 the router answers 401 without the token, 401 with a wrong one, and 200 with the right one.
+
+### The log that lost a day
+
+Detection, the advisory's sixth action, lives in logs: each handshake the front doors accept, with its key-exchange group. A log is evidence only while it lasts, so the doors' logs needed a rotation. Reading the rotation the haus already ran, we found it eating evidence elsewhere.
+
+It moved a large log aside and compressed it. That works for a program that reopens its log. A launchd job does not: launchd opens the file once and holds it. After the move and the compression, the job keeps writing into a file that no longer has a name, and no new log appears until the job restarts. On December 5 that took the brain's own log. The archive stops at 09:48 UTC, the next file starts at 08:30 UTC the following day, and in between the proxy's log names the brain 423 times. Those folders held 215 logs that belong to launchd jobs, each one rotation away from the same hole.
+
+Rotation now reads every job definition first. A log that a job holds gets copied, compressed and emptied in place, so the job keeps writing into the same file. The doors' logs get the same treatment. And `pqc-status.sh` reads the compressed archives too, so a rotation before dawn no longer empties the list of classical callers that the switch is waiting on.
+
+<Aside type="tip" title="Receipt, after midnight">
+- **Tests (`E`):** four named suites green: Sanctum Server Deploy Lane `89/89`, Sanctum Server Sentinel `39/39`, Log Rotation `15/15`, PQC Status Probe `64/64`. Each one fails against the code it replaced or against a deliberately broken copy of it.
+- **Live state (`D`):** the router on `:8055` runs its installed copy, build `9f00ee1`, since December 8, 23:30, and has required its token since 23:44. The sentinel has run every 15 minutes since 23:51 and found the router in agreement with its record each time.
+- **Merged (`M`):** the router's lane, its sentinel, the launcher that refuses and the rotation fix are in the haus's config repo, each with its suite registered in the test runner.
+</Aside>
