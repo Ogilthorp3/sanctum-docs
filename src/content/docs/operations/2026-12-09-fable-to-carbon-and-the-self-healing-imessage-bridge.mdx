@@ -1,0 +1,55 @@
+---
+title: "2026-12-09: Fable to Carbon, and the Self-Healing iMessage Sentinel"
+description: "When Fable hit its tier quota and macOS securityd aborted underneath six-day-old iMessage daemons on the same day, we taught the Max bridge to fail closed with per-model HTTP 429s into Gemini 4 Carbon (High), built a zero-reboot user-domain IDS sentinel, and closed four adjacent continuity gaps."
+heroImage: "./images/hero-2026-12-09-fable-to-carbon-and-the-self-healing-imessage-bridge.jpg"
+heroPrompt: "Wide 16:9 dark architectural cutaway illustration on a deep obsidian slate background (#0f1117), hand-drawn silver-graphite ink and jewel-toned watercolor blueprint aesthetic, strictly zero text, zero letters, zero numbers, zero logos, no people, no animals. On the left, a precision optical relay switchboard smoothly diverts a warm amber light beam away from a depleted glass hourglass chamber into a brilliant faceted carbon-diamond prism glowing with high-energy electric cyan light while a parallel violet-sapphire beam flows uninterrupted down its own isolated conduit; on the right, a brass clockwork watchtower sentinel reconnects detached emerald message-capsule pneumatic tubes onto a newly forged titanium keyhole hub so luminous message capsules glide smoothly across an obsidian aqueduct."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Architectural silver-graphite and watercolor blueprint cutaway on dark obsidian slate showing an optical relay switchboard diverting an amber beam from a depleted hourglass into an electric-cyan faceted carbon prism while a parallel sapphire beam flows uninterrupted on the left, paired on the right with a brass clockwork watchtower sentinel reconnecting emerald message-capsule tubes onto a newly forged titanium keyhole hub](./images/hero-2026-12-09-fable-to-carbon-and-the-self-healing-imessage-bridge.jpg)
+
+Two silent-200 failures arrived on `manoir` within fifteen hours of each other. Neither crashed a LaunchAgent. Both looked green from `launchctl list` while dropping real work on the floor.
+
+In the afternoon, [Yoda](/agents/yoda/)'s Fable tier hit its weekly ceiling — and instead of walking the fallback ladder, the `:3456` Claude Max bridge wrapped the CLI's quota banner inside an `HTTP 200` completion. Fourteen hours earlier, at `01:12:41`, macOS `/usr/sbin/securityd` had aborted on a Mach server thread and respawned cleanly while six-day-old `identityservicesd`, `imagent`, and `Messages.app` processes stayed alive holding dead Keychain handles.
+
+## Teaching `:3456` and `proxyd` to fail over to Gemini 4 Carbon (High)
+
+Inspecting `claude-max-api-proxy` on `:3456` showed why Fable exhaustion never triggered `proxyd`: `routes.js` only checked `text.includes("spend limit")` before returning `HTTP 429`. Claude Code CLI's model-tier quota banner (`"You've hit your Fable limit · resets ... ?from=cc_cli_limit_message"`) contains the word `limit`, not `spend limit`, so `:3456` returned `200 OK` with the warning text as assistant prose. Meanwhile, [Mon Mothma](/agents/mon-mothma/) (`council-brain`, riding `opus` / `claude-opus-5-5` on the exact same `:3456` bridge) kept answering normally. Opus was fine. Only Fable was spent. A bridge-wide circuit breaker would have killed Opus to heal Fable.
+
+Tracing the second hop inside `sanctum-proxy` (`config.rs`) uncovered a deeper trap before we flipped the ladder. A September heuristic still classified every `:6543` seat as a prose-only `host_tools` bridge and declined it for Claude Code turns carrying client tools — even though `sanctum-agy-proxy` (`55d00be`) gained a full OpenAI `tool_calls` and SSE streaming bridge on November 29. A YAML-only edit would have missed it. Claude Code turns would have skipped `:6543` and leaked straight to metered OpenRouter.
+
+We closed both halves together:
+
+- **Per-model `HTTP 429` + `180s` fast latch on `:3456` (`claude-max-api-tailscale.js`):** `SANCTUM-QUOTA-LIMIT-429 v1` intercepts CLI quota banners across streaming deltas, streaming results, and JSON responses, returning `429` (`rate_limit_error` / `quota_exceeded`) and latching per resolved CLI model (`cliInput.model`). Repeat exhausted Fable probes now fail over in `10 ms` instead of `24 s`, while `opus` (`claude-opus-5-5`) continues serving unaffected.
+- **`client_tools: true` + `gemini-4-carbon` rung #1 (`sanctum-rs@0f49a4e` & `config.yaml`):** Added an opt-in `client_tools` seat flag in `proxyd` (`398/398` Rust tests passing, deployed live via `deploy-proxyd.sh`) and promoted `gemini-4-carbon` (`gemini-4-carbon-high` / `Gemini 4 Carbon (High)` on `:6543`, `1M` window, `300s` read/TTFB budgets, `$0` subscription) to the top of `council-max-thinking`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5`, and `"claude-fable-*"`.
+
+Because Fable was genuinely exhausted during deployment, production served as an unmocked end-to-end test: `council-max-thinking` routed directly to `Gemini 4 Carbon (High)` (`council-max-thinking > gemini-4-carbon`), `proxy-route-e2e.py --group claude-code` passed `2/2` with all `30` Claude Code tools on `gemini-4-carbon` in `9.4s` at `$0.00000`, and `council-brain` answered on `claude-opus-5-5` with `x-sanctum-no-fallback: 1`.
+
+## Healing iMessage without a reboot
+
+Reading `/Library/Logs/DiagnosticReports/Retired/securityd-2026-12-09-011241.ips` confirmed the exact repeat of the December 1 failure mode: `securityd` (`PID 156`, launched at boot six days earlier) aborted with `SIGABRT` inside `std::terminate()` on `MachServer` and respawned as `PID 66100`. Unified logs at `08:40` and `08:53` showed root `apsd` (`PID 152`) reconnecting automatically over XPC (`com.apple.securityd.systemkeychain`, `keychain status 0x7`), whereas user-domain `identityservicesd` (`PID 663`), `imagent` (`PID 697`), and `Messages.app` (`PID 668`) remained `530,315 seconds` older than `securityd` with invalidated CSSM key handles, freezing iMessage delivery since `02:17`.
+
+<Aside type="tip" title="Falsify your own detector on live macOS noise">
+  Our first post-recycle check flagged `ContactsAccountsService was invalidated ... error 159 - Sandbox restriction` inside the freshly spawned `imagent` process. Checking the fresh PID proved macOS 27's `com.apple.imagent` Seatbelt profile always emits that Contacts migration warning at startup and returns an empty array safely. Scoping the sentinel strictly to `securityd` process-epoch skew, `CSSMERR_CSP_INVALID_KEY_REFERENCE` / `CONTEXT_HANDLE` faults after daemon start, and IDS `ActiveAccounts` registration eliminated false-positive recycle loops.
+</Aside>
+
+We built and bootstrapped `haus.sanctum.imessage-sentinel` (`sentinels/imessage-securityd-sentinel.py`, running every `5 minutes` on `~/.sanctum/venvs/common/bin/python3`). Staying strictly inside the [Two Signed Bridges](/operations/2026-12-09-two-signed-bridges-zero-python-grants/) boundary, it never opens `~/Library/Messages/chat.db` or spawns `osascript` — it compares daemon epochs, reads `Sanctum Bridge` (`:4444`) with `X-Sanctum-Consumer: imessage-sentinel`, recycles stale user-domain `Messages` / `imagent` / `identityservicesd` / `IDSKeychainSyncingProxy` / `secd` instances via `killall -u`, and relaunches `Messages.app` hidden (`open -gj -a Messages`). On its first live run, `identityservicesd` (`PID 97959`) re-registered with Apple IDS in **`11 seconds`** (`Last registered: Wed Dec 9 16:24:53 2026`) with zero reboot.
+
+## Four adjacent continuity gaps closed in the same sweep
+
+While inspecting `Sanctum Bridge` logs and the Article X audit matrix around the `01:12` window, we caught and closed four remaining operational gaps:
+
+| Surface | Gap Observed on Disk | Permanent Fix Verified Live |
+| :--- | :--- | :--- |
+| **`crm-mail` Envelope Sync** (`sanctum-crm/ingest/mail-to-duckdb.py`) | `sanctum-bridge-access.jsonl` logged hourly `ROW_LIMIT` (`HTTP 422`) rejections on `220`-day unpaginated Envelope Index scans (`>10,000` all-mailbox rows), silently pushing `mail-to-duckdb.py` onto slow JXA AppleEvents fallbacks | Added `5,000`-row `(date_received, ROWID)` cursor pagination in `fetch_from_envelope()`; live `220`-day Bridge fetch returned `6,381` Inbox/Sent rows in `0.68s` (`45/45` pytest checks passing) |
+| **Sunday `1password-cli` & Fast-Track Gate** (`bin/sanctum-sunday-upgrade.sh`) | Unattended `brew upgrade` swapped the `1password-cli` cask binary (`op`), voiding per-binary biometric desktop authorization and breaking Trifecta 1P backups; Article X §2 `--security-fasttrack` lacked a CLI gate | `brew_upgrade_mini()` now upgrades all formulae and safe casks while deferring `1password-cli` for interactive Touch ID upgrade; added `--security-fasttrack=<advisory> --approved-by=<wizard>` requiring a verified local rollback cache (`30/30` tests passing) |
+| **Constitutional Boot & Doctor Seal** (`yoda-boot-canary.sh`, `sanctum-doctor.sh`) | `CONSTITUTION.sha256` was enforced in `quigon-forge` without a host+VM boot-canary halt check (Article IX §2) | `yoda-boot-canary.sh` now verifies `CONSTITUTION.sha256` across both `manoir` and `lima-sanctum-vm` every `15 minutes` and at boot (`exit 0` live); `sanctum-doctor.sh` checks both the `0444` seal and SHA-256 hash |
+| **Bounded Spares Ledger & Binary Manifests** (`config/spares-ledger.yaml`, `sanctum-agy-proxy.manifest.json`) | Article X §3 required pricing every cold spare against one named failure mode; `sanctum-agy-proxy.manifest.json` trailed its November 30 Developer-ID binary | Landed `config/spares-ledger.yaml` covering all six cold/local spares with byte caps, RTOs, DRIs, and verification commands, and reconciled `sanctum-agy-proxy.manifest.json` (`git_sha=2fb9205f23df`) |
+
+## Lineage
+
+- [Two Signed Bridges, Zero Python Grants](/operations/2026-12-09-two-signed-bridges-zero-python-grants/) — the One Door TCC boundary that `imessage-securityd-sentinel.py` and paginated `crm-mail` preserve
+- [The Sanctum Constitution](/architecture/constitution/) — Article IX §2 hash-seal verification and Article X (*The Prepper Mindset*) spares and fast-track controls
+
+Quotas expire and system daemons restart. Neither gets to masquerade as `200 OK` anymore — exhausted Fable shifts cleanly onto Gemini 4 Carbon at full thinking depth, and stale Keychain handles heal themselves in eleven seconds while the machine keeps running.
