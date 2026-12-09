@@ -14,19 +14,19 @@
  *   the public sanctum.run Hive counter.
  */
 
-const LATEST_VERSION = "1.0.15";
+const LATEST_VERSION = "1.0.16";
 const MIN_SUPPORTED_VERSION = "1.0.0";
 const RELEASE_URL = "https://github.com/Ogilthorp3/sanctum-cli/releases/latest";
 const SOURCE_URL = "https://github.com/Ogilthorp3/sanctum-docs/tree/main/workers/hive-pulse";
-const RUST_TAG = "rust-v1.0.7";
-const RUST_URL = "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.7/sanctum-rust-suite-arm64.tar.gz";
-const RUST_SHA256 = "60f0c9743a51b5deb7c8c06334569c8b055ecb6aa01ffcf23d2263baa66e5ab3";
+const RUST_TAG = "rust-v1.0.8";
+const RUST_URL = "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.8/sanctum-rust-suite-arm64.tar.gz";
+const RUST_SHA256 = "1046999df98beda4d121234a1e27dd8e6d1af6ab972ff192b7386a2dbb6ea597";
 const RUST_SERVICES_COUNT = 32;
 const DRAGON_TAG = "dragon-3";
 const DRAGON_ADAPTER = "arete-dragon3-e01c1e96e728";
 const DRAGON_URL = "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/dragon-3/sanctum-dragon-guest.zip";
 const DRAGON_SHA256 = "6830c387450f4c49d2a85fb6dac85334b81742cb18c92d9e980d7cf0c98ea109";
-const MLX_LM_VERSION = "0.32.2";
+const MLX_LM_VERSION = "0.32.5";
 const OPENCLAW_VERSION = "2026.11.10";
 const SIGNAL_CLI_VERSION = "0.14.10";
 
