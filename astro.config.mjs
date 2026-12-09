@@ -420,6 +420,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-09 — The Calendar That Opens the Evening', slug: 'operations/2026-12-09-the-calendar-that-opens-the-evening' },
 								{ label: '2026-12-09 — Two Signed Bridges, Zero Python Grants', slug: 'operations/2026-12-09-two-signed-bridges-zero-python-grants' },
 								{ label: '2026-12-09 — Four Wings, Zero Warnings, and the Three-Mac Hive', slug: 'operations/2026-12-09-four-wings-zero-drift-and-the-clean-cathedral' },
 								{ label: '2026-12-08 — Apple Metal DFlash2, Adaptive Blocks, and the Colab Balance Scale', slug: 'operations/2026-12-08-apple-metal-dflash2-and-colab-distillation' },
