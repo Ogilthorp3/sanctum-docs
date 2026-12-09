@@ -1,0 +1,64 @@
+---
+title: "2026-12-08: Apple Metal DFlash2, Adaptive Blocks, and the Colab Balance Scale"
+description: "Fusing Qwen4 DFlash2's dynamic convolution into a bit-exact Apple Metal kernel, unifying K/V projections, and pairing them with streak-gated adaptive bs=5..8 lifted live Dragon-4 :1337 decode from 1.501x to 1.771x (74.15 tok/s, peak 3.002x), while an end-to-end Google Colab L4 distillation run proved why stock Ed25519-signed RadixArk weights stay on the pedestal."
+heroImage: "./images/hero-2026-12-08-apple-metal-dflash2-and-colab-distillation.jpg"
+heroPrompt: "Wide 16:9 dark architectural technical illustration on a deep obsidian slate background (#0f1117), ink-and-watercolor blueprint aesthetic, zero text, zero letters, zero numbers, zero logos. Split-scene precision observatory and foundry: on the left, a glowing sapphire-and-titanium Apple Silicon anvil channels molten cyan light through a compact gearwork train that telescopes cleanly from five to eight synchronized golden teeth; along an arched bridge spanning the center, ten sealed amber glass capsules pass through a turquoise prism gate toward a distant violet cloud forge; on the far right, a brass balance scale weighs a crystalline violet prism from the cloud against a locked cyan local keystone, tipping decisively toward the local keystone."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Architectural ink-and-watercolor blueprint on dark obsidian slate showing a titanium anvil on the left channeling cyan light through a telescoping five-to-eight golden gear train, ten sealed amber capsules crossing an arched bridge through a turquoise prism gate toward a violet cloud forge, and a brass balance scale on the far right tipping decisively toward the locked cyan local keystone](./images/hero-2026-12-08-apple-metal-dflash2-and-colab-distillation.jpg)
+
+A clean `1.50×` speedup is where most tuning sessions stop. We pushed harder. We wanted to know what remained on the table when we attacked both sides of the stack at once: Apple Silicon Metal kernels on `manoir`, and on-policy teacher distillation on Google Colab GPUs.
+
+Both tracks ran end to end against our live `:1337` brain — `Qwen4-35B-A3B-4bit-text` with the `Dragon-4` 310/310 strict LoRA from [The Fourth Stream, Forty Checkpoints, and Twin Brains on One Mini](/operations/2026-12-04-dragon4-the-fourth-stream-and-twin-brains/) and the zero-replay rollback engine from [Zero-Replay Rollback and the Four-Arc Drafter](/operations/2026-12-08-qwen4-dflash2-zero-replay-rollback/). Only one track beat the clock. Per **The One Invariant**, we shipped the winner and kept the cloud checkpoint on the bench.
+
+## Why static block sizes leave half a gear unused
+
+Profiling `Dragon-4` across `bs = 4, 5, 6, 8` at production `temperature=0.4` exposed a sharp split between prose and code. Static `bs = 4` held a safe `1.154×` floor (`61.31 tok/s`, `tpp = 2.85`). Static `bs = 5` jumped to `1.630×` (`68.36 tok/s`, `min 1.233×`). Widening statically to `bs = 8` pushed `code_edit` to **`125.6 tok/s` (`2.929×`)**, yet dragged freeform prose down to `0.864×` because wasted proposals inflated verification cost.
+
+The drafter itself was also burning GPU launches. Every DFlash2 round ran `grouped_dynamic_convolve` as roughly `280` tiny MLX ops. Worse, each layer read quantized K/V projections twice (`x_ctx` and `x` separately) and rebuilt the sliding-window `block_mask` five times per forward.
+
+## The Apple Way: bit-exact Metal kernels and streak-gated `5..8`
+
+We attacked the drafter overhead inside `sanctum-rs` (`c2112b4`) with three low-level Metal fusions and a tight adaptive controller, each guarded by a runtime kill-switch:
+
+- **Custom Metal kernel (`sanctum_dflash2_grouped_dyn_conv`):** Replaced `~280` MLX ops per round with `20` single-shot Metal dispatches (`SANCTUM_MLX_DFLASH2_METAL_CONV=0` restores ops). Early testing caught `0.0234375` BF16 FMA promotion drift; explicit `static_cast<T>` truncation after every multiply and add brought `verify_metal_dyn_conv_bit_exact()` to **`max_diff == 0.0`** in both `Float32` and `Bfloat16` across adversarial lengths `l ∈ [1, 4, 5, 6, 8, 16, 128]` and rapid `bs` thrashing.
+- **Fused `[x_ctx, x]` K/V + hoisted `block_mask`:** Concatenating context and proposal inputs before `k_proj`/`v_proj`, QK-norm, and contiguous RoPE halved quantized weight reads (`SANCTUM_MLX_DFLASH2_FUSED_KV=0`), while layer 0 computes the sliding-window `block_mask` once for all five layers. Draft latency fell from `4.7–6.4 ms` to **`3.69–5.14 ms`**.
+- **Streak-gated adaptive depth (`SANCTUM_MLX_DFLASH2_BLOCK=8`, `SANCTUM_MLX_DFLASH2_ADAPTIVE=1`):** Starts at `bs = 5`, requires `full_streak >= 2` consecutive full-block accepts before widening `5 → 6 → 8` (hard-capped at `8`), snaps immediately back to `5` on any partial miss, and drops to `4` on `accepted == 0`.
+
+On the seven-prompt `Dragon-4` benchmark (`T = 0.4`, `q4g64`), geomean decode rose from `1.501×` (`65.03 tok/s`) to **`1.771×` (`74.15 tok/s`, `1.638×` E2E)** with zero regressions (`min 1.125×`), identical `20.18 / 22.72 GiB` Metal memory, and a **`3.002×` (`124.9 tok/s`)** peak on `code_edit`.
+
+<Aside type="tip">
+The 200,000-trial `dflash2_sampled_gate` at `block_size=8` with Apple Metal kernels enabled passed both rejection-sampling checks (`worst |sum(q)-1| = 1.21e-7`, `chi2 = 42.17` vs `crit 61.098`), while `--sabotage` failed loudly (`chi2 = 12,991.48`).
+</Aside>
+
+## The Colab balance scale: end-to-end L4 distillation vs stock RadixArk
+
+We also built the full off-box distillation pipeline to test whether fine-tuning `RadixArk/Qwen4-35B-A3B-Dflash2` directly on `Dragon-4` 310/310 LoRA rollouts could raise acceptance even higher:
+
+1. **Native Rust on-policy harvester (`dflash2_harvest.rs`):** Rolled out `60` synthetic OPSEC-clean prompts (`50` train, `10` val; `9,707` tokens) on live `Dragon-4`, capturing exact `[19, 23, 27, 31, 35]` HyperConnection BF16 taps and sparse top-16 `T = 0.4` teacher probabilities (`190.5 MiB`, sharded losslessly into `10 × ~19 MiB` files for Jupyter upload limits). Hardened with a fail-closed loopback `sanctum-presidio` (`:5002`) gate before writing `.safetensors` (3 unit tests proving closed-port refusal, non-loopback rejection, and PII blocking), plus `sanctum-colab scan` (`files=12`, `0` findings, `presidio=on`).
+2. **Exact PyTorch Colab trainer (`qwen4_dflash2_train.py`):** Pulls only the 790 MB drafter and a single public shard (`Qwen/Qwen4-35B-A3B/model-00032-of-00033.safetensors`, holding both `embed_tokens` and `lm_head`, untouched by Dragon-4's 12 LoRA families) — distilling the 395M drafter on an **NVIDIA L4** (`22.0 GiB`) in **`491.48 s` (`~0.48 CU`)** without ever loading a 70 GB 35B teacher. Step-0 parity matched (`val_tpp_greedy_crf = 4.19` vs unary `3.93`); `val_loss` dropped monotonically `2.214 → 2.1898`, with best `val_tpp_sampled_t04 = 4.0970` (`+0.0124`) at step 30. All `81` BF16 tensors exported safetensors-only and downloaded with SHA-256 verification.
+3. **Head-to-head on `manoir` (`prompts-qwen4.json`, Apple Metal + adaptive `5..8`):**
+
+| Benchmark Arm (`Dragon-4` 310/310 LoRA, `q4g64`) | Temp | Mean DF tok/s | Decode Geomean | Min | Max | TPP |
+|---|---:|---:|---:|---:|---:|---:|
+| Pre-change baseline (`bs=4`, ops) | `0.4` | `65.03` | `1.501×` | `1.125×` | `1.908×` | `2.863` |
+| **Promoted: Apple Metal + adaptive `5..8` (Stock RadixArk)** | `0.4` | **`74.15`** | **`1.771×`** | `1.125×` | **`3.002×`** | **`3.257`** |
+| Colab L4 Distilled (50 synthetic seqs, step 30) | `0.4` | `68.13` | `1.703×` | `1.246×` | `2.879×` | `3.252` |
+| Stock RadixArk + 4-gram copy (deterministic) | `0.0` | `69.43` | `1.695×` | `1.220×` | `2.303×` | `3.070` |
+| Colab L4 Distilled + 4-gram copy (deterministic) | `0.0` | `73.11` | `1.665×` | `1.099×` | `2.276×` | `3.036` |
+
+Fifty synthetic trajectories proved the OPSEC-gated Colab pipeline end to end. They did not beat RadixArk's multi-million-token pretrain on unseen prompts. So the brass scale tipped cleanly toward the local keystone: Ed25519-signed stock `RadixArk/Qwen4-35B-A3B-Dflash2` stays live on `:1337`. The verified harvester and trainer stay checked into git for future large-corpus runs, blocked from `:1337` unless re-gated and Ed25519-signed.
+
+## Seven seats, four conditions, and live canary telemetry
+
+Convening all seven neurodiverse seats via `tools/ask_council.py` (see [Seven Seats, One Source of Truth](/operations/2026-12-08-seven-seats-one-source-of-truth/); `7/7` attested, `6` scored ballots + Yoda Fable quota notice) returned **Qui-Gon and Mundi PROMOTE** and **Windu, Cilghal, Jocasta, and Mothma CONDITIONAL** — unanimous on keeping stock signed weights live. We satisfied every condition before bouncing `:1337`:
+
+- **Windu:** Added adversarial `l = 1..128` + `bs` thrashing + `block_mask` tests in `dflash2.rs` and the fail-closed Presidio `:5002` gate + 3 unit tests in `dflash2_harvest.rs` (`594` passed, `0` failed across `sanctum-mlx`, both `test` and `military-grade` CI workflows green on `c2112b4`).
+- **Mothma & Jocasta:** Sealed the `1.501×` baseline and `SHA256SUMS` in `DECISION_RECORD.md`, pre-staged and linted `haus.sanctum.mlx.plist.dflash2-safe-bs4.rollback` (`METAL_CONV=0`, `FUSED_KV=0`, `ADAPTIVE=0`, `BLOCK=4`) in `sanctum-config` (`115fe84`), added startup kill-switch logging and per-request `bs_hist`/`acc_hist` histograms, named the 24-hour canary owner, and broadcast written abort triggers (`<65 tok/s` sustained, empty completions, Metal OOM or `>22.72 GiB` peak, or `:6669` decline failure).
+- **Cilghal:** Kept `block_size` capped at `8` and `SANCTUM_MLX_DFLASH2_CONTEXT_COPY` off for the 24-hour canary, re-ran `qwen4_moe_parity` (`7/7` pass) on deployed SHA `c2112b4`, and ran a live post-deploy concurrent soak on PID `24297`.
+
+Live verification after `deploy-sanctum-mlx.sh` (9/9 gates, `sha256[:16]=1eb86d73795adc2c`, `9a7595a` preserved in rollback, `sanctum-config` `d661d00`) confirmed the histograms immediately in production. Over PQC mTLS (`X25519MLKEM768`), signed DFlash2 verified in `1,548 ms`, `:6669` Cilghal-Heretic cleanly declined speculation (`requests_declined_ablation=1`, HTTP 200), warm code refactoring hit **`69.78 tok/s` E2E** at `T = 0.4` (`mean_accepted = 3.24`, four full `bs = 8` accepts), greedy Rust generation hit **`80.12 tok/s` E2E**, and during the two-request concurrent soak the scheduler automatically snapped prose down to `bs = 4/5` (`0` wasted `bs = 8` rounds) while widening Python code back to `bs = 8`. Castellan measured live `phys_footprint` at **`20,862 MiB`** (`< 21,248` budget) beside Qui-Gon `:3301` at **`14,484 MiB`** (`34.52 GiB` combined, peak `34.83 GiB <= 36.0 GiB`).
+
+The fastest code is rarely the flashiest idea. Numbers decide. Custom Metal arithmetic and a disciplined five-to-eight gear train delivered real tokens per second at zero extra RAM, while an honest cloud benchmark kept our local weights untouched until a larger corpus earns the swap on disk.
