@@ -1,0 +1,58 @@
+---
+title: "2026-12-09: Two Signed Bridges, Zero Python Grants"
+description: "When a Homebrew python@3.15 point bump flushed cached per-binary TCC denials and surfaced unmigrated stragglers, we pulled every remaining Apple Mail, iMessage, Calendar, Ark archive, and Finder alias job behind Sanctum Bridge.app (:4444) and sealed Sanctum Backup.app (--receive-archive)."
+heroImage: "./images/hero-2026-12-09-two-signed-bridges-zero-python-grants.jpg"
+heroPrompt: "Wide 16:9 dark architectural cutaway illustration on a deep obsidian slate background (#0f1117), hand-drawn silver-graphite ink and jewel-toned watercolor blueprint aesthetic, strictly zero text, zero letters, zero numbers, zero logos, no people, no animals. Two gleaming titanium-and-emerald suspension drawbridges span a deep dark moat surrounding an obsidian citadel vault: the left bridge leads to an illuminated crystalline SQLite ledger rotunda with glowing amber and cyan index prisms, while the right bridge leads to a fortified cold-storage archive tower of sealed sapphire cylinders; on the outer bank, dozens of small clockwork brass serpent-automata queue cleanly onto the two guarded bridges while every unbridged side gate along the citadel wall is sealed shut with golden cryptographic wax seals under a starry night sky."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Architectural silver-graphite and watercolor blueprint cutaway on dark obsidian slate showing clockwork brass serpent-automata queuing across two titanium-and-emerald suspension drawbridges into an illuminated crystalline SQLite ledger rotunda on the left and a sapphire-cylinder cold-storage archive tower on the right while every side gate along the citadel moat stays barred with golden cryptographic wax seals](./images/hero-2026-12-09-two-signed-bridges-zero-python-grants.jpg)
+
+A cached denial looks just like a clean boundary until the binary hash moves. At `12:27 PM` on `manoir`, Homebrew poured `python@3.15` `3.15.3` over `3.15.2`, swapping the ad-hoc `Python.app` code-directory hash from `321f5140...` to `a4a1dc5b...` and repointing `/opt/homebrew/bin/python3`. Within minutes, macOS began asking whether `python3.15` should be allowed into protected folders.
+
+The Temptation was obvious: run a script to stamp TCC grants onto the new `3.15.3` interpreter and silence the dialogs. Bert stopped that reflex in one sentence. *"They should use Sanctum Backup or Sanctum Bridge!"*
+
+## Why a point release woke the dialogs
+
+Querying `GET http://127.0.0.1:4444/bridge/permissions` on `manoir` confirmed the ground truth in system `TCC.db`. Both `python@3.15` and the locked `uv` `cpython-3.12.11` runtime intentionally carry `auth_value = 0` (`denied`) for `kTCCServiceSystemPolicyAllFiles`. Under the [One Signed Door, Zero Node Grants](/operations/2026-12-01-one-signed-door-zero-node-grants/) boundary, general-purpose script interpreters hold zero Full Disk Access, zero Removable Volumes grants, and zero Apple PIM folder permissions. Only two Developer-ID-signed, root-owned bundles hold keys to the strongroom:
+
+1. **`Sanctum Bridge.app` (`haus.sanctum.bridge`, `127.0.0.1:4444`):** Serves token-authenticated, read-only SQLite queries (`/bridge/query`) across `mail`, `imessage`, `whatsapp`, `contacts`, `calendar`, `notes`, `photos`, and `telegram`, plus live EventKit reads (`/bridge/calendar`), logging every consumer and query hash to `sanctum-bridge-access.jsonl`.
+2. **`Sanctum Backup.app` (`haus.sanctum.backup`, `door.sock` and sealed CLI modes):** Owns `/Volumes/Ark`, `/Volumes/ARK-GO`, and iCloud Drive roots behind a Seatbelt-confined Unix socket (`--door`) and SHA-256-verified streaming receivers (`--receive-archive`, `--receive-offline`, `--receive-library`, `--ark-go-verify`).
+
+While `/opt/homebrew/bin/python3` stayed on `3.15.2`, earlier *"Don't Allow"* clicks in per-user `TCC.db` were cached against `3.15.2`'s ad-hoc signature. Background timer jobs that touched a TCC path failed quietly with `[Errno 1] Operation not permitted` without raising a dialog. The moment `3.15.3` landed with a fresh ad-hoc `CDHash` and zero cached decisions, every unmigrated straggler announced itself on screen.
+
+## Closing every side gate
+
+Rather than handing a single permission to `python3.15`, we audited all `278` LaunchAgents and OpenClaw skill tools on `manoir` — spanning [Jocasta](/agents/jocasta/)'s mail and calendar pipelines, [Mundi](/agents/mundi/)'s DocuSign and receipt ledgers, [Cilghal](/agents/cilghal/)'s weekly SSD hygiene sweep, and R2-D2's ten-minute git-lock classifier — and migrated every remaining direct caller onto the two signed bridges:
+
+| Straggler Surface | What Bypassed One Door | How It Crosses the Bridge Now |
+| :--- | :--- | :--- |
+| **Apple Mail Skills** (`docusign.py`, `lyft_receipts.py`, `mail-attach-find.py`, `mail-unflag.py`, `uber-receipts.py`, `mail-sync.py`) | Partially migrated tools queried `bridge_mail` for some verbs while `search_docusign()`, `get_stats()`, `attachment_dirs()`, and `mail-unflag.py` still globbed `~/Library/Mail/V*` or spawned `find ~/Library/Mail` directly on disk | All Envelope Index queries, attachment discovery, and flag checks now execute exclusively through `bridge_mail.connect()` (`POST /bridge/query`, `db = "mail"`), extracting MIME parts in memory with zero `~/Library/Mail` filesystem calls |
+| **iMessage Style Corpus** (`extract_chat_corpus.py`) | Opened `~/Library/Messages/chat.db` directly via `sqlite3.connect` | Paginates `5,000`-row cursor batches (`ROWID > ?`) through `Sanctum Bridge` (`db = "imessage"`, `116,689` sent messages verified live) inside the bridge's `10,000`-row cap |
+| **Weekly Ark Hygiene & Calendar Sync** (`haus.sanctum.weekly-hygiene`, `haus.sanctum.jocasta-calendar-sync`) | Both LaunchAgents still wrapped execution in the retired user-owned `~/Library/Application Support/Sanctum Backup` `--service` mode, and `sanctum-weekly-hygiene` wrote `.tar.zst` files directly to `/Volumes/Ark` | `jocasta-calendar-sync` now runs directly on `crm-venv` against `POST /bridge/calendar`; `sanctum-weekly-hygiene` runs on the locked `common` venv and streams SHA-256-verified `.tar.zst` archives into `sanctum-snapshots-archive/weekly-hygiene/` via root-owned `Sanctum Backup.app --receive-archive` |
+| **Legacy `~/Documents` & Finder AppleEvents** (`r2d2/classify.py`, `sync_agent_markdown.py`, `docs-gardener`, `sanctum-cloud-aliases.py`) | `r2d2` (`every 10m` on `python3.15`) and `agent-markdown-sync` (`every 5m`) still probed legacy `~/Documents/Claude_Code`; `sanctum-cloud-aliases.py` wrote sidebar aliases into TCC-gated `~/Documents/SharePoint` via `osascript` Finder AppleEvents | Repointed repo roots to `~/Projects/Claude_Code`; moved sidebar aliases to top-level `~/SharePoint` (outside TCC `Documents`) and replaced `osascript` with pure `ctypes` Objective-C `Foundation` `NSURL` bookmark files (`NSURLBookmarkCreationSuitableForBookmarkFile`) |
+| **Application Firewall Churn** (`haus.sanctum.meeting-briefs-server`) | Bound a Tailscale listener on floating `/opt/homebrew/bin/python3`, stranding `socketfilterfw` allowlist entry `#9` (`3.15.2`) on every Cellar patch bump | Pinned onto `~/.sanctum/venvs/common/bin/python3` (`cpython-3.12.11`, already anchored at `socketfilterfw` entry `#32`, immune to `brew upgrade`) |
+
+<Aside type="note" title="Verify before attribute — even on your own grep">
+  Our initial triage regex matched `/Volumes/` and `Desktop` strings inside `ssd-archiver.py`, `sanctum-drift-sentinel.py`, `signal-link-sentinel.py`, and `secret-rotator/sync.py`. Reading the source disproved all four: `ssd-archiver.py` already streamed cleanly through `Sanctum Backup.app --receive-archive` (only printing `/Volumes/Ark/...` in human progress lines), while the `"Desktop"` hits were comments naming *"Signal Desktop"* and *"1Password Desktop"*. Meanwhile, reading `sanctum-backup-app/launcher/prod_main.c` caught that `scripts/ark-offline/ark_go_verify.py` (`SHA-256: 0620fe54...`) is the exact hash-pinned payload executed *inside* `SanctumBackup --ark-go-verify` — editing it would have tripped `kVerify` and broken monthly `ARK-GO` verification.
+</Aside>
+
+## Locking the gate in CI and live probes
+
+To keep a future script or partial refactor from opening a side gate again, we landed `tests/test_one_door_tcc_compliance.py` inside `sanctum-config`. On every test run it parses all `272` tracked LaunchAgent plists (`plistlib.load`, which immediately caught an invalid `--` token inside an XML comment before `launchctl bootstrap` touched it), verifies `ark_go_verify.py` against its compiled `0620fe54...` SHA-256 pin, and fails if any Sanctum or OpenClaw tool reintroduces direct `~/Library/Mail`, `~/Library/Messages`, `/Volumes/Ark`, or legacy `~/Documents` opens.
+
+Every unit suite and live probe on `manoir` cleared with zero TCC prompts:
+
+- **Unit and pin suites:** `15/15` in `test-cloud-aliases.py` (including hermetic `NSURL` bookmark round-trips), `5/5` in `test_one_door_tcc_compliance.py`, `10/10` in `test_mail_flagged.py`, `73/73` in `test_python_pin_probe.py`, and `plutil -lint` `OK` across all modified LaunchAgents.
+- **Live `python3.15` (`3.15.3`) probes through `Sanctum Bridge` (`:4444`):** `docusign.py stats` (`1,488` envelopes, `943` attachments), `lyft_receipts.py stats` (`390` receipts, fixing two residual `NameError` paths from an earlier half-migration), `mail-attach-find.py`, `mail-unflag.py`, and `extract_chat_corpus.py` (`116,689` sent messages) all returned `200` over loopback with zero direct disk opens.
+- **Live archive, alias, and pin probes:** `sanctum-weekly-hygiene --dry-run` verified `SanctumBackup` readiness in `5.19s`; `sanctum-cloud-aliases.py --apply` wrote all four Finder sidebar bookmark aliases into `~/SharePoint` with zero `Errno 1` and zero AppleEvents; `r2d2` scanned `46` git repositories with `0` `~/Documents` paths; and `python-pin-probe.py` reported **`245` jobs, `0` findings**.
+
+## Lineage
+
+- [One Signed Door, Zero Node Grants](/operations/2026-12-01-one-signed-door-zero-node-grants/) — the Unix-socket Seatbelt door in `Sanctum Backup.app` that established the zero-runtime-grant pattern for Node.js
+- [TCC Identity Anchors](/architecture/tcc-identity-anchors/) — why ad-hoc Homebrew Cellar binaries lose macOS privacy state on every patch release while Developer ID designated requirements persist
+- [Four Wings, Zero Warnings, and the Three-Mac Hive](/operations/2026-12-09-four-wings-zero-drift-and-the-clean-cathedral/) — the same morning's Zero-TCC Ark backup receipt verification in `sanctum doctor`
+- [The Quiet Archiver and Sixty-One Green Sectors](/operations/2026-12-01-the-quiet-archiver-and-sixty-one-green-sectors/) — the `--receive-archive` streaming receiver in `Sanctum Backup.app` that `sanctum-weekly-hygiene` now shares
+
+Homebrew can bump `python@3.15` tomorrow, next week, or fifty point releases from now. The serpents hold no keys to lose; they cross the two signed bridges like everyone else.
