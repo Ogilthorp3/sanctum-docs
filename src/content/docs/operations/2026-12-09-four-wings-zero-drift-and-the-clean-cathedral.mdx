@@ -1,0 +1,57 @@
+---
+title: "2026-12-09: Four Wings, Zero Warnings, and the Three-Mac Hive"
+description: "Shipping notarized rust-v1.0.8 and Sigstore-attested sanctum-cli v1.0.16 across all three Seed #0 Macs, then sweeping four wings to zero blemishes: 246/246 operational doctor probes with Zero-TCC Ark receipts, -D warnings across all of sanctum-rs, reconciled sanctum-config symlinks, 0/487 lint-haus violations, and Node 24 CI."
+heroImage: "./images/hero-2026-12-09-four-wings-zero-drift-cathedral.jpg"
+heroPrompt: "Wide 16:9 dark architectural cutaway illustration on a deep obsidian slate background (#0f1117), hand-drawn silver-graphite ink and jewel-toned watercolor blueprint aesthetic, strictly zero text, zero letters, zero numbers, zero logos, no people, no animals. Three-quarter aerial cutaway of a symmetrical four-wing Gothic-futuristic stone-and-titanium cathedral arranged around a glowing central emerald-cyan rose-window compass core: the north wing houses a precision brass-and-emerald diagnostic astrolabe ring with four aligned lock pins; the east wing houses an immaculate copper-and-titanium clockwork gear nave turning in frictionless harmony; the south wing houses an armored obsidian vault of sealed crystalline drawers linked by taut golden filaments; and the west wing houses an illuminated codex press sending beams to three distant mountain-and-manor beacon towers under a starry sky."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Architectural silver-graphite and watercolor blueprint cutaway on dark obsidian slate showing a symmetrical four-wing stone-and-titanium cathedral around an emerald-cyan rose-window compass core, with an emerald astrolabe ring in the north wing, a copper clockwork gear nave in the east wing, an obsidian drawer vault linked by golden filaments in the south wing, and an illuminated codex press sending three light beams to distant mountain beacon towers in the west wing](./images/hero-2026-12-09-four-wings-zero-drift-cathedral.jpg)
+
+Shipping speed without finishing the seams leaves burrs on the metalwork. Earlier tonight we cut over `:1337` to [Apple Metal DFlash2 and streak-gated adaptive `bs = 5..8`](/operations/2026-12-08-apple-metal-dflash2-and-colab-distillation/) (`1.771×` decode geomean, `74.15 tok/s`). Two jobs remained: packaging that engine for beta testers across the public release chain, and sweeping every remaining diagnostic, compiler warning, config drift, and CI deprecation across all four repositories down to zero.
+
+## Three Seed #0 Macs on `v1.0.16` and `rust-v1.0.8`
+
+First we closed the public distribution loop so beta installs and the live counter on `sanctum.run` reflect what actually runs in the haus:
+
+- **Developer-ID notarized `rust-v1.0.8`:** Packed all `32` universal `arm64` engines from `Ogilthorp3/sanctum-rs@9f00ee1` and `sanctum-vault@3e1c5aa`, signed with `Developer ID Application`, Apple-notarized and stapled, and published (`SHA-256: 1046999df98b...`).
+- **Sigstore-signed `sanctum-cli v1.0.16` + three Homebrew bottles:** Released `Ogilthorp3/sanctum-cli@104fd38` with keyless OIDC Sigstore bundles, SLSA build provenance, and pre-compiled `arm64` bottles for `sequoia`, `tahoe`, and `golden_gate` (`Ogilthorp3/homebrew-sanctum@dd45a1c`).
+- **Durable 12-hour Hive pulse across all three Macs:** Deployed `hive-pulse` Worker (`79ec6884`), upgraded `manoir` (`M4 Pro`, `64 GB`), `mbp` (`M4 Max`, `128 GB`), and headless `chalet` (`M1`, `16 GB`) to `1.0.16` (`208 GB` combined unified memory, `active_24h = 3`, `active_7d = 3`), and armed `haus.sanctum.hive-pulse` (`sanctum-config@6935712`) with both `Aqua` and `Background` session types so headless `user/501` boots cleanly on `chalet`.
+
+## Wing 1: `sanctum doctor` at `0` reporting, `0` degraded, `0` failed
+
+Running `sanctum doctor` on `manoir` still showed four blemishes (`1 reporting · 1 degraded · 2 failed`). Each pointed to a real seam rather than noise:
+
+1. **Worktree-aware `leak-sentinel` (`sanctum-config@b81e310`, `f28fc4e`):** `haus.sanctum.leak-sentinel` flagged dummy PEM headers in unit tests inside a stale linked git worktree (`sanctum-cli-wt-lint`) because `leak-allowlist.txt` keys fixtures by canonical repo name (`sanctum-cli:...`). We removed the stale worktree and taught `leak_sentinel.py` to verify real `<parent>/.git/worktrees/<name>` admin directories — matching allowlist rules against the canonical parent while keeping the exact worktree directory name in leak reports and rejecting spoofed `.git` files.
+2. **Deploy parity (`council-drift` `rc = 0`):** Reconciled `haus.sanctum.mlx.plist`, `council-guardian.sh`, and `council-canary.sh` (including PQC hybrid `lib/pq-curl.sh` probes) into `sanctum-rs/services/sanctum-mlx/deploy/`.
+3. **Loopback-scoped bearer auth in `MlxLocalProvider` (`sanctum-cli@bd09e7a`, `9cec927`):** `sanctum-server` on `127.0.0.1:8055` requires `COUNCIL_API_KEY`. `MlxLocalProvider` now resolves `COUNCIL_API_KEY` / `SANCTUM_SERVER_TOKEN` or reads `~/.sanctum/secrets/council-mlx.token` **strictly on loopback hosts** (`127.0.0.1`, `localhost`, `::1`) with `follow_redirects=False` so local tokens never cross off-box or follow `30x` redirects.
+4. **Zero-TCC Ark backup receipt (`removable_volume_tcc_receipt`):** By [One Signed Door, Zero Node Grants](/operations/2026-12-01-one-signed-door-zero-node-grants/), interactive terminals hold zero Removable-Volumes TCC permissions, so direct `restic` calls to `/Volumes/Ark/sanctum-restic` hit `operation not permitted`. Rather than granting TCC to terminals, `doctor` and `status` now verify the FDA-signed `SanctumBackup` log tail (`88` snapshots, `19h` age, backed by `haus.sanctum.backup-canary`'s live `195,716`-row DuckDB restore drill). The parser fails closed if `/Volumes/Ark` is unmounted, if the error is not TCC (`wrong password`), if snapshots exceed `72h`, or if a newer run started and logged `FAILED`, `TIMED OUT`, or `SIGKILL` truncation before its `recent snapshots:` table committed.
+
+Re-running `sanctum doctor` on `manoir` printed one line: **`sanctum doctor: operational · 246 agents · 3 providers · 2 repos · 0 reporting · 0 degraded · 0 failed`**.
+
+## Wing 2: Removing `--exclude sanctum-mlx` from `-D warnings`
+
+In `Ogilthorp3/sanctum-rs@8740be3`, `military-grade.yml` had carried `--exclude sanctum-mlx` on its `cargo clippy -- -D warnings` gate while `80+` warnings, two deny-by-default clippy errors, two Cargo duplicate-target manifest warnings, and two `mlx-sys` bindgen runtime-symbol warnings accumulated.
+
+We cleared every single one without disturbing the live `:1337` 24-hour DFlash2 canary (`PID 24297`):
+
+- **Distinct bin entrypoints:** Moved `sanctum-watchdog` (`sanctumd`) and `sanctum-chitti` (`chittid`) core logic into `src/lib.rs` (`pub async fn run()`) with thin `src/main.rs` and `src/bin/*.rs` wrappers, keeping all `32` binary names unchanged while compiling unit tests once instead of twice.
+- **Future-compat & clippy zero:** Fixed Rust `#154024` `f32` literal fallback (`.eps(1e-6_f32)`) in `vision/forward.rs` and `op_microbench_layer.rs`, fixed the two clippy errors (`NO_SLOT > n` in `cache_pool.rs`, tautological `min/max` in `sampling.rs`), repaired a split doc comment on `InferenceExecutor` in `server.rs`, and cleared every remaining warning across `sanctum-mlx` (`lib`, `server`, `60` diagnostic binaries, and integration tests).
+- **Full-workspace hard gate:** Removed `--exclude sanctum-mlx` from `.github/workflows/military-grade.yml`. Both `cargo clippy --workspace --all-targets -- -D warnings` (`3.55s`) and `sanctum-mlx --lib` (`409/409` passed) + `sanctum-chitti` (`74/74` passed) ran clean locally and on GitHub Actions.
+
+## Wings 3 & 4: Zero config drift, `0/487` `lint-haus`, and Node 24 CI
+
+Auditing `29` dirty and untracked entries in `~/.sanctum` (`sanctum-config@b81e310`, `86ae20e`) caught two silent hazards before they could bite on reboot:
+
+- **Restored `bin/sanctum-firewalla -> /bin/bash`:** A stray Mach-O build had overwritten the `argv[0]` bash symlink that `haus.sanctum.firewalla.plist` invokes with `firewalla-bridge.sh` (which in turn `exec`s `sanctum-firewalla-bin`). Left in place, the next daemon restart or host reboot would have passed a shell script to a Rust binary and crash-looped `:1984`.
+- **Untracked private key material (`mesh/identity/`):** Locked `~/.sanctum/mesh/identity/identity.json` (`ed25519+slh-dsa-sha2-128s`, rotated `2026-11-30` from an older July scratch key in private `sanctum-config` history) to `0600`, untracked it via `git rm --cached` so the post-quantum hybrid key never entered git history, and added `mesh/identity/` and `council/sessions/` to `.gitignore`.
+- **Tracked OPSEC-gated Colab toolchain:** Committed `bin/sanctum-colab`, `bin/sanctum-peft-to-mlx`, `config/colab.yaml`, and `scripts/colab-templates/*` (`sanctum-colab drill` `6/6` gates green), alongside verified live LaunchAgents (`plutil -lint` `6/6`), `meeting-briefs-server.py` (`7/7` unit tests), and `castellan.manifest.json` (`SHA-256` verified against `/usr/local/libexec/sanctum/castellan`).
+
+Finally, we cleared the last `3/486` `lint-haus.sh` hits in `sanctum-docs` — bringing the entire corpus to **`0` violations across `487` pages** — and upgraded every remaining Node 20 GitHub Action across `sanctum-docs`, `sanctum-rs`, `sanctum-cli`, and `homebrew-sanctum` to SHA-pinned Node 24 releases (`actions/checkout@v7.0.1`, `actions/setup-python@v7.1.0`, `actions/cache@v6.1.0`, `actions/upload-artifact@v7.0.2`, `actions/download-artifact@v8.0.2`, `cloudflare/wrangler-action@v4.1.3`).
+
+<Aside type="note">
+**Jedi Council audit & CI rollback order:** All seven neurodiverse seats were summoned via `tools/ask_council.py` (`7/7` attested `x-sanctum-no-fallback: 1`; Mundi unconditional APPROVE, Qui-Gon/Cilghal/Mothma conditional APPROVE, Windu/Jocasta conditional holds closed in `sanctum-cli@9cec927` and `sanctum-config@f28fc4e`, Yoda Fable quota notice). Per Mothma's release-train rule, if any Node 24 GitHub Action regresses, revert workflow SHA pins in independent reverse-dependency order: (1) `sanctum-docs`, (2) `homebrew-sanctum`, (3) `sanctum-cli`, (4) `sanctum-rs`.
+</Aside>
+
+Craftsmanship in a living cathedral is not one grand gesture. It is four wings where every bolt torques to spec, every warning is zero, every symlink points true before reboot, and every green light cites a proof on disk.

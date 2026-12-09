@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-09 — Four Wings, Zero Warnings, and the Three-Mac Hive', slug: 'operations/2026-12-09-four-wings-zero-drift-and-the-clean-cathedral' },
 								{ label: '2026-12-08 — Apple Metal DFlash2, Adaptive Blocks, and the Colab Balance Scale', slug: 'operations/2026-12-08-apple-metal-dflash2-and-colab-distillation' },
 								{ label: '2026-12-08 — Zero-Replay Rollback and the Four-Arc Drafter', slug: 'operations/2026-12-08-qwen4-dflash2-zero-replay-rollback' },
 								{ label: '2026-12-08 — Three Rooms and One Record', slug: 'operations/2026-12-08-three-rooms-and-one-record' },
