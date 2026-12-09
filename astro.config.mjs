@@ -419,6 +419,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-08 — Zero-Replay Rollback and the Four-Arc Drafter', slug: 'operations/2026-12-08-qwen4-dflash2-zero-replay-rollback' },
 								{ label: '2026-12-08 — Three Rooms and One Record', slug: 'operations/2026-12-08-three-rooms-and-one-record' },
 								{ label: '2026-12-08 — Seven Seats, One Source of Truth', slug: 'operations/2026-12-08-seven-seats-one-source-of-truth' },
 								{ label: '2026-12-08 — The NSA Said Now, and the Cable Nobody Pulled', slug: 'operations/2026-12-08-the-nsa-said-now-and-the-cable-nobody-pulled' },

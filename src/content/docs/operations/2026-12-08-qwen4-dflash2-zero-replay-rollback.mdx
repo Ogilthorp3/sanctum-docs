@@ -1,0 +1,70 @@
+---
+title: "2026-12-08: Zero-Replay Rollback and the Four-Arc Drafter"
+description: "Porting RadixArk's Qwen4-35B-A3B DFlash2 block-diffusion drafter natively into sanctum-mlx gave 0.991x until we eliminated full-forward recurrent replay, cutting speculative rollback from 26 ms to 1.5 ms and lifting live Dragon-4 :1337 throughput by 1.50x (1.94x warm live) while holding the 36 GiB twin-brain ceiling."
+heroImage: "./images/hero-2026-12-08-qwen4-dflash2-zero-replay-rollback.jpg"
+heroPrompt: "Wide 16:9 dark architectural technical illustration on a deep obsidian slate background (#0f1117), ink-and-watercolor blueprint aesthetic, zero text, zero letters, zero numbers, zero logos. Cutaway side-view of a precision obsidian clockwork-and-crystal speculative wave engine: on the left a sapphire-and-gold turret launches four glowing arcs across forty glass columns with warm copper filaments rising from an underground vault before the first column; in the center a brass-and-emerald optical caliper clips the stray gold arc and locks three arcs into a continuous braided stream; on the far right a crimson-trimmed padlocked bulkhead seals off a solitary cobalt chamber."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Architectural ink-and-watercolor cutaway on dark obsidian slate showing a sapphire-and-gold drafting turret launching four glowing arcs across forty glass columns with copper filaments rising from an underground vault, a brass-and-emerald caliper clipping the stray fourth arc onto a braided stream, and a crimson-trimmed padlocked bulkhead sealing a solitary cobalt chamber on the right](./images/hero-2026-12-08-qwen4-dflash2-zero-replay-rollback.jpg)
+
+A speculative decoder that pays twenty-six milliseconds every time it guesses wrong is not an accelerator. It is standing still the hard way.
+
+We saw it on the very first run. Wiring `RadixArk/Qwen4-35B-A3B-Dflash2` into `sanctum-mlx` for our primary `:1337` brain — the 40-layer hybrid `Qwen4-35B-A3B-4bit-text` + `Dragon-4` 310/310 strict LoRA checkpoint from [The Fourth Stream, Forty Checkpoints, and Twin Brains on One Mini](/operations/2026-12-04-dragon4-the-fourth-stream-and-twin-brains/) — delivered `2.66` accepted tokens per pass and a geomean speedup of **`0.991×`** (`50.39 → 50.20 tok/s`). Zero gain. Every millisecond won by verifying four tokens in parallel vanished into replaying the entire 40-layer model whenever the fourth token missed.
+
+We had to stop replaying the whole model. Along the way, we also falsified three popular community hacks before they could touch production.
+
+## Why naive speculative rollback stalls on Qwen4
+
+Pure-KV transformers rewind cheaply. Drop the rejected tail columns from the KV cache and move on. `Qwen4-35B-A3B` is not that simple. It is a four-way hybrid:
+
+- **10 QSA sparse attention layers** with an explicit per-layer indexer cache (see [The Half-ULP Router and the Sealed PLE Vault](/operations/2026-12-04-qwen4-ple-mmap-and-the-half-ulp-router/)).
+- **30 GatedDeltaNet (GDN) recurrent layers** whose running state and causal short convolution advance across every drafted token during verification.
+- **40 mmap-backed Per-Layer Embedding (PLE) projections** carrying a causal short convolution and CPU n-gram XOR history.
+- **4-stream mHC Hyper-Connections**, where the exact DFlash2 residual tap for `[19, 23, 27, 31, 35]` lives at the `attn_hyper_connection.forward_split(&h)` entry of layers `[20, 24, 28, 32, 36]`, not the post-block output.
+
+On a partial accept (`committed < block_size`), naive replay runs `target.forward` over `verify_ids[..committed]`. That re-executes all 40 MoE blocks, all 40 shared-expert LoRA projections, and all 40 SSD-backed PLE lookups (`~26 ms` per rollback).
+
+`Qwen4VerifyTrace` ends that waste. It captures the tiny per-layer inputs during the single verification pass so `rollback_verify_trace` never touches the MoE FFN or SSD again:
+
+1. **QSA indexer cache:** slices the retained prefix directly with `split_sections`.
+2. **PLE state:** slices the short-conv buffer and rewinds the CPU n-gram XOR ring in microseconds with zero SSD reads.
+3. **GDN recurrent layers:** restores the pre-verify state snapshot and replays *only* the 30-layer GatedDeltaNet Metal kernel over `0..committed` (`1.4–2.1 ms` total per rollback).
+4. **PLE I/O overlap:** pairs `MADV_WILLNEED` batch mmap hints (`SANCTUM_MLX_QWEN4_PLE_ADVISE`) with pre-Layer-0 host PLE lookup so disk faults overlap with GPU work before the first layer executes.
+
+The speedup showed up immediately. The exact same `q4g64` drafter jumped from **`0.991×`** (`50.20 tok/s`) to **`1.525×`** (`77.17 tok/s`, peak `108.2 tok/s`) on base weights. On the live `Dragon-4` 310/310 strict LoRA at production `temperature=0.4`, it hit **`1.501×`** (`43.20 → 65.03 tok/s`, peak `88.4 tok/s`, zero regressions across all seven interleaved workloads including a `4,218`-token QSA sparse prompt).
+
+## Three hacks we falsified instead of shipping
+
+Not every trick from the weekend's Qwen4 notes survived real weights. Benchmarking each candidate against `Dragon-4` caught three regressions before merge:
+
+- **`MOE_SORT_THRESHOLD=16`:** Lowering the sorted `gather_qmm` threshold in `Qwen4SwitchGlu` from `64` to `16` injected `160` extra `argsort`/`take_axis` kernels per forward and slowed `bs=4` verification by `+7..10 ms/round`. Kept default at `64`.
+- **Wide context-copy (`bs=12`) & 3-gram matching:** Pushing context-copy blocks past `8` fell off the fused `1..=8` Metal LoRA kernel and spiked verification to `62 ms`; 3-gram lookups false-triggered on long prompts. Narrowed to 4-gram capped at `<= 8` tokens, hard-disabled in code whenever `temp > 0` or `top_p < 1.0`, and held OFF in the live plist for the initial 24-hour DFlash2-only canary.
+- **`Looped-Qwen4-35B-A3B v2.2`:** Still held at `T=1`, consistent with our earlier [Verify Before You Loop](/operations/2026-12-07-verify-before-you-loop-qwen4-v1-benchmark/) gate — upstream's 4,305-rollout scorecard showed accuracy tied (`82.57%` vs `81.98%`, `p=0.795`) while tripling middle-layer KV/GDN RAM past our twin-brain ceiling.
+
+## Proof before promotion: 200,000 trials, Ed25519, and the Council
+
+Speed alone never promotes a binary onto `:1337`. Math and custody come first.
+
+- **Distribution fidelity (`dflash2_sampled_gate`):** On live `Dragon-4` (310/310 LoRA) + `q4g64` (`temp=0.4`, `top_p=1.0`, `block_size=4`, `200,000` trials), the rejection-sampling gate passed both checks (`worst |sum(q)-1| = 5.93e-8`; `chi2 = 29.57` against critical `df=31, p<0.001 = 61.098`). The `--sabotage` negative control caught an injected wrong `q` immediately (`chi2 = 10,501.71`).
+- **Signed drafter custody:** Pinned `RadixArk/Qwen4-35B-A3B-Dflash2` (`rev 162f0a55`) into `qwen4-35b-a3b-dflash2.manifest.sha256`, signed it remotely on `mbp` (keeping the Ed25519 private key off `manoir`), and wired both `--dflash2-manifest` and `--dflash2-manifest-sig` into `haus.sanctum.mlx.plist`. Startup verifies all `790,328,424` bytes in `1.49 s` fail-closed.
+- **Clinical isolation (`:6669`):** `Qwen4Moe::forward_with_taps` refuses whenever `ablation.is_some()` or `active_passes > 1`; the server cleanly declines speculation on `:6669` (`dflash2.requests_declined_ablation` increments, HTTP 200, zero fallback).
+- **Council conditions fulfilled:** Convening the full seven-seat chamber (see [Seven Seats, One Source of Truth](/operations/2026-12-08-seven-seats-one-source-of-truth/)) returned `6/6` available seats `CONDITIONAL GO` (`0` `NO-GO`; Yoda hit Claude Fable quota until Dec 11). Their review caught a subtle early-stop KV/SSM alignment case on `EOS`/`MaxTokens`/`Caller` breaks (`rb_len = emitted.min(committed)`), expanded `qwen4_moe_parity` to test `0%`-accept (`committed=1`) and multi-turn prefix-cache reuse, kept 4-gram context-copy off for the initial 24-hour canary, sealed `DECISION_RECORD.md` + `SHA256SUMS` in `sanctum-rs`, and gated promotion on two live rehearsals on `manoir`.
+
+<Aside type="tip">
+The Council's memory question was worth testing live rather than arguing on paper: standalone `dflash2_sweep` runs without `--metal-cache-limit-mb`, so its `22.72 GiB` peak over-counted transient Metal cache. Under the live plist's `1024 MiB` cache limit and `21.0 GiB` wired cap, real `phys_footprint` settled inside the existing `capacity.yaml` budget.
+</Aside>
+
+## Live soak and three-cycle kill-switch rehearsal
+
+After `sanctum-rs` `9a7595a` passed both GitHub Actions workflows (`test` and `military-grade`) and installed via `deploy-sanctum-mlx.sh` (9/9 gates, `c3cc8f5` rollback preserved), we ran both Council live gates back to back:
+
+| Live Gate (`manoir`, `sanctum-mlx` `9a7595a`) | Observed Result |
+|---|---|
+| Cycle 1 — Enable DFlash2 (`X25519MLKEM768` mTLS) | `/health` 200 in `84 s`; signed DFlash2 manifest verified; `:6669` declined cleanly (`requests_declined_ablation=1`) |
+| Concurrent Dual-Load Soak (`4,763`-tok `:1337` + `4,535`-tok `:3301`) | Castellan `phys_footprint`: `21,200 MiB` (`< 21,248` budget) + `15,199 MiB` (`< 15,616` budget) = **`35.55 GiB <= 36.0 GiB`**, swap `-48 MB` |
+| Cycle 2 — Kill-Switch Rehearsal (`SANCTUM_MLX_DFLASH2=0`) | `/health` 200 in `40 s`; `launchctl print` confirmed `=0`; `requests_accelerated=0`; warm `T=0.4` reverted to **`33.48 tok/s`** |
+| Cycle 3 — Re-Enable (`SANCTUM_MLX_DFLASH2=1`, `BLOCK=4`, PID `67538`) | `/health` 200 in `52 s`; warm `T=0.4` **`65.06 tok/s`** (**`1.94×`** live vs Cycle 2), `T=0.0` **`68.14 tok/s`**; `310/310` strict LoRA; Castellan `21,126 + 15,199 = 35.47 GiB` |
+
+Every number above comes from a sealed run on disk or a live probe on `manoir`. The `SANCTUM_MLX_DFLASH2=0` kill-switch is proven reversible in forty seconds, and the `c3cc8f5` binary waits intact in the rollback vault. The `:1337` brain now speaks nearly twice as fast on the same weights, the same `Dragon-4` LoRA, and the same 64 GiB Mac Mini without surrendering a single invariant.
