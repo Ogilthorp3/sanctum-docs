@@ -329,6 +329,7 @@ export default defineConfig({
 							items: [
 								{ label: 'Finance Window', slug: 'architecture/finance-window' },
 								{ label: 'Great Hauses Chess Engine', slug: 'architecture/great-hauses' },
+								{ label: 'Wintermute Council Switchboard', slug: 'architecture/wintermute-switchboard' },
 							],
 						},
 					],
