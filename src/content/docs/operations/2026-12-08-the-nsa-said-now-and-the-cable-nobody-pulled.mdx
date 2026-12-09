@@ -137,3 +137,39 @@ Rotation now reads every job definition first. A log that a job holds gets copie
 - **Live state (`D`):** the router on `:8055` runs its installed copy, build `9f00ee1`, since December 8, 23:30, and has required its token since 23:44. The sentinel has run every 15 minutes since 23:51 and found the router in agreement with its record each time.
 - **Merged (`M`):** the router's lane, its sentinel, the launcher that refuses and the rotation fix are in the haus's config repo, each with its suite registered in the test runner.
 </Aside>
+
+## Annex 2: the keys on the command line
+
+The advisory is about key exchange, and so is most of this note. One line of the inventory was about something plainer: where a key sits while a script uses it.
+
+A command line is public on a Mac. Any process of any user can list every running program with its arguments, and a program that takes a key as an argument shows it for as long as it runs. The haus's rule has been "stdin only" since August. The first fixes went to the heal actions that rotate the model provider's key. After them, a search through the tracked scripts still found 51 lines in 26 files that broke the rule: tokens in `curl` headers, keychain values in `security` commands, a few in URLs.
+
+### The list that only shrinks
+
+Fixing 51 lines in one night would mean testing none of them properly. So the first change is a suite that reads every tracked script and compares what it finds with a written list. A new key on a command line fails it. A fixed line has to come off the list in the same commit. The list can only get shorter.
+
+Then the fixes went by how often each script runs. The busiest was the screen-time liveness push, which tells the automation box every minute that the hub's curfew loop is alive. It sent the box's token as a `curl` argument, about 1,440 times a day. The token now goes to `curl` on stdin, and the push has a suite of its own for the first time. Next came a sentinel that checks every five minutes whether the firewall's count of online devices matches the network's own table. It asked the firewall bridge, the service the curfews run through, with the bridge's token as an argument, about 288 times a day. The script has no seam for a test, and its last step sends an alert, so its suite cuts that one check out and runs it alone, against fakes; no test run can page anyone. Then the mirror that copies the backup heartbeats to the off-site eye every 15 minutes, now over the `curl` that offers the hybrid key exchange, with a suite of its own too.
+
+### What `security -i` reads
+
+Keychain writes are harder. `security add-generic-password -w` takes the password as an argument. Given `-w` alone with a pipe, it ignores the pipe and stores an empty password, with exit 0. The haus learned that in September. The working road is `security -i`, which reads whole commands from stdin.
+
+The helper that does this had been written against a guess at how `security -i` splits its line. This time we read Apple's source instead, and the guess fell short in three places:
+
+- Inside double quotes, a backslash escapes the next character. The helper had been refusing quotes and backslashes, so a passphrase with a quote in it could not be written at all. It now escapes them.
+- `security -i` reads a command line of at most 4,095 bytes and runs the rest as a separate command. A longer value would have been stored cut short before any check could object. The helper now refuses such a line and writes nothing.
+- `find-generic-password -w` prints the password in hex as soon as one byte is not printable ASCII. The helper reads every write back. A correct write of a value with an accent would have been reported as a failure.
+
+The first live check of those rules went wrong, and it cost more than the night. Its last step tried to change who may read an item that already existed, so `security` asked for permission in a dialog. The hub's screen was locked. The dialog could not show, and the command waited. We stopped it after a minute. A quarter of a second later `securityd`, the daemon behind every keychain on the machine, aborted, and launchd started a new one. A new `securityd` holds every keychain locked, and only a password opens one. Nobody typed it until midday, nearly twelve hours later. Until then the jobs that read a keychain failed: the heartbeat mirror, which paged, the nightly sync, the morning bridge rotation and a token refresh among them. The coding session doing this work lost its login two hours later, most likely for the same reason. The rule now: a `security` command that hangs is waiting for a person. Leave it running and go and get one.
+
+The second check also ran on a throwaway keychain file, never the login keychain, and used fresh items only: quotes, backslashes, `'`, `$`, a tab, accents, a leading dash and 3,800 bytes stored byte for byte. 4,100 bytes and a newline were refused, and nothing was written. The nightly sync that copies secrets from the encrypted store into the keychain now writes through that helper, and counts a write only when it reads back the same.
+
+### The key that opened everything
+
+The last fix of the night went to the job that rotates the access token in front of the bridge. Every morning it asks Cloudflare when that token expires, and on most days it stops there. The question was asked with the account's global API key, which can change anything in the account, passed to `curl` as an argument. That happened every day, including the days the job did nothing else. On a rotation day the new secret went into three more argument lists: the check that the new token works, and the keychain writes. The key and the secret now reach `curl` on stdin, over the build that offers the hybrid key exchange. The keychain writes go through the same helper and are read back. If one does not read back, the job stops and puts the old token back on Cloudflare's side. An item it wrote before the failing one is not restored. That gap is older than this fix, and the runbook carries it.
+
+<Aside type="tip" title="Receipt, second annex">
+- **Tests (`E`):** nine named suites green from the live tree: OpenRouter Heal Keys Off Argv `134/134`, Parity Smoke Token Off Argv `28/28`, Argv Secrets Ratchet `32/32`, Screen Liveness HA Push `23/23`, Eye Mirror `29/29`, Keychain Sync From SOPS `44/44`, Bridge Rotate `39/39`, Drift Sentinel Presence `24/24`, PQ Curl `43/43`. Each one fails against the code it replaced and against deliberately broken copies (59 cases, all red), and the ratchet's own nine cases behave as designed.
+- **Live state (`D`):** the first runs after the merge, December 9 from 12:57. The liveness push exits clean every minute. The mirror copied 4 of 4 beats. The sync wrote 0, skipped 7 and failed 0. The bridge rotation found 32 days left and stopped. The model audit reached 12 of 12 models on its second run; the first timed out on one. Drift-sentinel's presence check, run once from the merged file against the live bridge, took its sample with no finding. Its scheduled runs do not reach that code yet: the line that finds the bridge process no longer matches the bridge's name, a separate fault now on the list. Parity-smoke's first run is at 03:00.
+- **Merged (`M`):** the seven fixes, the helper, the ratchet and its list are in the haus's config repo, each suite registered in the test runner. The list stands at 41 lines in 21 files.
+</Aside>
