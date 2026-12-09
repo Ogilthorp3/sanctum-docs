@@ -550,7 +550,15 @@ def gen_imagen(a) -> None:
                 break
         if not data:
             sys.exit(f"no image returned by {a.model} (safety filter or quota?)")
-        out.write_bytes(data)
+        if out.suffix.lower() == ".png":
+            try:
+                import io
+                from PIL import Image
+                Image.open(io.BytesIO(data)).convert("RGB").save(str(out), format="PNG")
+            except Exception:
+                out.write_bytes(data)
+        else:
+            out.write_bytes(data)
     else:
         resp = client.models.generate_images(
             model=a.model,
@@ -620,11 +628,10 @@ def main() -> None:
     # decoration. `--model imagen-4.0-generate-001` ($0.04) remains the cheap
     # tier until it EOLs. Rates live in tools/gcp_spend.py; a model with no rate
     # there renders UNLEDGERED (fail-open meter), so add the rate with the model.
-    ap.add_argument("--model", default="gemini-3-pro-image",
-                    help="Paid model (imagen backend — which now covers BOTH the "
-                         "imagen-* generate_images surface and the gemini-*-image "
-                         "generate_content surface). Default: gemini-3-pro-image, "
-                         "$0.134/image. Cheaper tiers exist but are not the standard.")
+    ap.add_argument("--model", default="gemini-nano-banana-3",
+                    help="Paid model (imagen backend — covers BOTH imagen-* and "
+                         "gemini-* / Nano Banana 3 generate_content surface). "
+                         "Default: gemini-nano-banana-3 ($0.0504 at 2K).")
     a = ap.parse_args()
 
     if a.wizard:

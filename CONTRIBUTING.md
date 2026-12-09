@@ -278,18 +278,30 @@ We use a single canonical tool **in this repo** (`sanctum-docs/tools/gen_hero_im
 - **`--backend local` / `--backend remote`** — force Flux here / on the render host. Outage path, not the preferred one.
 
 ```bash
-# Normal path — the cli-venv has google-genai, and auto picks Imagen when online:
+# Normal hero path — defaults to gemini-nano-banana-3 ($0.0504 at 2K):
 ~/.sanctum/cli-venv/bin/python tools/gen_hero_image.py \
   --prompt "Your detailed prompt here..." \
   --out src/content/docs/[path]/images/hero-name.png
   # optional: --aspect 16:9  --steps 40
+
+# Layout-locked diagrams, scorecards & visual storyboards (Nano Banana 3 + Vision QA):
+~/.sanctum/bin/banana-studio render \
+  --preset sanctum-infographic \
+  --spec path/to/layout-spec.json \
+  --size 2K \
+  --out src/content/docs/[path]/images/diagram-name.png
+
+# Surgical multi-turn tweak using cached thoughtSignature:
+~/.sanctum/bin/banana-studio edit \
+  --in src/content/docs/[path]/images/diagram-name.png \
+  --instruction "Widen top-right badge clearance by 20px; keep all other elements identical"
 
 # Free-or-nothing (no spend, ever) — Flux on the render host:
 python3 tools/gen_hero_image.py --backend remote \
   --prompt "..." --out src/content/docs/[path]/images/hero-name.png
 ```
 
-**Heroes cost money now, by design.** Budget ~$0.13 each, and note that a rejected hero (see the uniqueness gate below) costs another one.
+**Nano Banana 3 (`tools/banana_studio.py`) is the house standard for structured infographics and visual storyboards.** Whenever a diagram contains cards, badges, progress meters, or multi-column flows, pass a JSON `--spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than hand-guessing raw SVG coordinates. `banana_studio.py` measures TrueType bounding boxes in Pillow, asserts `0 px` text/badge overlap, feeds that blueprint PNG into `gemini-nano-banana-3` (`~$0.05` per 2K render), audits the output with Gemini Flash Vision (`--verify`), and caches the `thoughtSignature` for lossless follow-up edits. External documentation repositories can supply custom brand palettes via `--brand-file` or `~/.config/banana-studio/brands/*.json`.
 
 `--dry-run` is safe on every backend: it never calls the paid API and never writes a file. That was not true before 2026-08-12 — `gen_imagen()` ignored the flag entirely and a "dry" run bought a real image.
 

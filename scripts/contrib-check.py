@@ -770,6 +770,8 @@ def check_image_files_on_disk(report):
             if src.startswith("./"):
                 src = src[2:]
             referenced.add((p.parent / src).resolve())
+        for m in re.finditer(r"^\s*import\s+\w+\s+from\s+['\"](\./[^'\"]+)['\"]", text, re.M):
+            referenced.add((p.parent / m.group(1)[2:]).resolve())
 
     for f in image_files:
         if f.resolve() not in referenced:
