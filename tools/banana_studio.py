@@ -1,37 +1,31 @@
 #!/usr/bin/env python3
-"""banana_studio.py — Subscription-First ($0 Ultra via `agy`) Graphic & Diagram Studio.
+"""banana_studio.py — Centralized $0 Subscription-Only (`agy` -> Nano Banana) Graphic & Hero Studio.
 
-Sanctum Subscription-First Doctrine:
-  - Default backend (`--backend agy`): 100% $0 subscription-backed via the local
-    Antigravity CLI (`agy` -> `image-generator` subagent on Google AI Ultra).
-    Supports local collision-free wireframe conditioning (`ImagePaths`),
-    in-session multimodal Vision QA (`read_file` inspection + iterative
-    subagent repair), surgical image editing (`edit`), and automatic ephemeral
-    conversation cleanup (`agy conversations clean -y`) — $0.00 GCP API spend.
-  - Metered fallback (`--backend api --allow-metered`): Direct Gemini Developer
-    API (`models/gemini-nano-banana-3`). HARD-BLOCKED unless `--allow-metered`
-    (or `BANANA_ALLOW_METERED=1`) is explicitly passed, and gated by `gcp_spend.py`.
+Sanctum & Brand Pack Single Graphic Engine:
+  - Runs 100% at $0.00 on your Google AI Ultra subscription via the local
+    Antigravity CLI (`~/.local/bin/agy` -> built-in `image-generator` subagent).
+  - Zero metered API routes, zero API keys, zero cloud spend.
 
 Four-Layer Total Control:
-  1. Deterministic Collision-Free Blueprint Compiler (`--spec layout.json`):
-     Measures TrueType text bounding boxes in Pillow, wraps titles before
+  1. Deterministic Collision-Free Blueprint Compiler (`render --spec layout.json`):
+     Measures TrueType text bounding boxes in Pillow, wraps card titles before
      `badge_left - 24px`, asserts 0 px pairwise text/badge overlap, and passes
-     the wireframe PNG as `ImagePaths` conditioning reference.
-  2. Closed-Loop Vision QA + Surgical Auto-Repair (`--verify`):
-     Audits the rendered image for text/badge overlaps, verbatim spelling,
-     dyslexia-friendly contrast, and forbidden brand hex codes — auto-healing
-     in-session before saving.
-  3. Surgical Image Editing (`banana-studio edit --in ... --instruction ...`):
-     Passes the existing PNG via `ImagePaths` (on `$0` `agy`) or cached
-     `thoughtSignature` (on `--backend api --allow-metered`).
-  4. Pluggable Two-Lane Brand Packs (`--preset` / `--brand-file`):
-     Built-in `sanctum-*` presets + external JSON brand packs auto-discovered
-     from `./tools/brands/*.json` or `~/.config/banana-studio/brands/*.json`.
+     the compiled wireframe PNG via `ImagePaths` conditioning.
+  2. Unified Hero & Sketch Generator (`hero --prompt "..." --out hero.png`):
+     Generates 16:9 hero art, dark-slate sketches, or off-white pencil sketches
+     with optional `--wizard` cameo and strict zero-text enforcement.
+  3. Closed-Loop Vision QA + Surgical Auto-Repair (`--verify`, on by default)
+     and Surgical Image Editing (`edit --in ... --instruction "..."`):
+     Audits rendered pixels via multimodal `read_file` inside the same `$0` `agy`
+     turn, auto-repairs defects via `ImagePaths`, and auto-cleans the ephemeral
+     helper conversation (`agy conversations clean -y`).
+  4. Pluggable Brand Packs (`--preset` / `--brand-file`):
+     Built-in `sanctum-*` presets plus external JSON brand packs auto-discovered
+     from `~/.config/banana-studio/brands/*.json` or `./tools/brands/*.json`.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -42,8 +36,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 import uuid
 from typing import Any
 
@@ -56,17 +48,14 @@ except ImportError:
         os.execv(str(_venv_py), [str(_venv_py), *sys.argv])
     sys.exit("Pillow (PIL) is required. Run via ~/.sanctum/cli-venv/bin/python or install pillow.")
 
-DEFAULT_MODEL = "gemini-nano-banana-3"
 DEFAULT_AGY_COORDINATOR_MODEL = os.environ.get("BANANA_AGY_MODEL", "Gemini 4 Hydrogen (Low)")
-QA_MODELS = ("gemini-3.8-flash", "gemini-flash-latest")
-API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
-SIZE_USD = {
-    "1K": 0.0336,
-    "2K": 0.0504,
-    "4K": 0.1130,
-    "8K": 0.3402,
-}
+WIZARD_CAMEO = (
+    ". Small in the background, a robed wizard figure with long dreadlocks "
+    "and a cap crowned with small deer antlers, holding a tall staff "
+    "tipped by a single softly glowing amber halo, watches from the dust "
+    "haze, back turned, unhurried, rendered in the exact same style"
+)
 
 ASPECT_WIREFRAME_DIMS: dict[str, tuple[int, int]] = {
     "16:9": (1600, 900),
@@ -142,6 +131,26 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
             "or warm amber (#D4952E) accent glow halo. STRICTLY ZERO TEXT, ZERO LETTERS, ZERO NUMBERS, ZERO LABELS."
         ),
     },
+    "sanctum-pencil": {
+        "description": "Classic black-and-white hand-drawn pencil sketch on warm off-white paper with one localized halo (zero text)",
+        "canvas_hex": "#F7F5F0",
+        "surface_hex": "#EFECE4",
+        "surface_hi_hex": "#E7E2D8",
+        "border_hex": "#3C4048",
+        "ink_hex": "#1E2229",
+        "muted_hex": "#666C78",
+        "primary_hex": "#0099A8",
+        "secondary_hex": "#D4952E",
+        "success_hex": "#2B9E66",
+        "warn_hex": "#C85A3B",
+        "forbidden_hex": [],
+        "no_text": True,
+        "style_directive": (
+            "Hand-drawn black-and-white graphite pencil architectural sketch on warm off-white drafting paper (#F7F5F0), "
+            "fine pencil linework and cross-hatching, generous negative space, with exactly ONE subtle localized teal (#0099A8) "
+            "or warm amber (#D4952E) watercolor halo on the focal detail. STRICTLY ZERO TEXT, ZERO LETTERS, ZERO NUMBERS, ZERO LABELS."
+        ),
+    },
 }
 
 AGY_RENDER_SCHEMA = json.dumps(
@@ -205,7 +214,7 @@ AGY_VERIFY_SCHEMA = json.dumps(
 )
 
 
-# ── Subscription-First Gate, Credentials, Budget & Presets ───────────────────
+# ── Binary Discovery, Brand Presets & State Cache ────────────────────────────
 
 def find_agy_bin() -> str | None:
     candidates = [
@@ -217,85 +226,6 @@ def find_agy_bin() -> str | None:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
     return None
-
-
-def require_metered_permission(allow_metered: bool) -> None:
-    if allow_metered or os.environ.get("BANANA_ALLOW_METERED") == "1":
-        return
-    sys.exit(
-        "BLOCKED BY SUBSCRIPTION-FIRST DOCTRINE: `--backend api` uses the metered Gemini Developer API.\n"
-        "  • Default `--backend agy` runs at $0.00 on your AI Ultra subscription via `agy`.\n"
-        "  • Pass `--allow-metered` (or set BANANA_ALLOW_METERED=1) ONLY when deliberately opting into metered spend."
-    )
-
-
-def load_gemini_key() -> str:
-    k = os.environ.get("GEMINI_API_KEY")
-    if k:
-        return k.strip()
-    secret_file = pathlib.Path.home() / ".sanctum" / "secrets" / "gemini-api-key"
-    if secret_file.exists():
-        return secret_file.read_text(encoding="utf-8").strip()
-    for acct in ("sanctum", os.environ.get("USER", "")):
-        if not acct:
-            continue
-        try:
-            r = subprocess.run(
-                ["security", "find-generic-password", "-a", acct, "-s", "gemini-api-key", "-w"],
-                capture_output=True,
-                text=True,
-                timeout=8,
-            )
-            if r.returncode == 0 and r.stdout.strip():
-                return r.stdout.strip()
-        except OSError:
-            pass
-    sys.exit("Missing GEMINI_API_KEY (checked $GEMINI_API_KEY, ~/.sanctum/secrets/gemini-api-key, and macOS Keychain).")
-
-
-def meter_script_path() -> pathlib.Path:
-    return pathlib.Path.home() / "Projects" / "Claude_Code" / "tools" / "gcp_spend.py"
-
-
-def check_budget_gate() -> None:
-    if os.environ.get("GCP_SPEND_OVERRIDE") == "1":
-        return
-    meter = meter_script_path()
-    if not meter.exists():
-        return
-    try:
-        r = subprocess.run([sys.executable, str(meter), "check"], capture_output=True, text=True, timeout=10)
-        if r.returncode == 1:
-            sys.exit(f"GCP monthly budget reached — {r.stdout.strip()}.\nSet GCP_SPEND_OVERRIDE=1 to override deliberately.")
-    except OSError:
-        pass
-
-
-def record_spend(model: str, size: str, note: str = "banana_studio") -> None:
-    meter = meter_script_path()
-    if not meter.exists():
-        return
-    usd = SIZE_USD.get(size.upper(), 0.0504)
-    try:
-        subprocess.run(
-            [
-                sys.executable,
-                str(meter),
-                "record",
-                "--service",
-                "imagen",
-                "--model",
-                model,
-                "--usd",
-                f"{usd:.4f}",
-                "--note",
-                note,
-            ],
-            capture_output=True,
-            timeout=12,
-        )
-    except OSError:
-        pass
 
 
 def load_all_presets(brand_file: str | None = None) -> dict[str, dict[str, Any]]:
@@ -989,37 +919,6 @@ def verify_via_agy(
         shutil.rmtree(job_dir, ignore_errors=True)
 
 
-# ── Metered Gemini Developer API Fallback (--backend api --allow-metered) ────
-
-def _api_post(model: str, payload: dict[str, Any], api_key: str, timeout: int = 150) -> dict[str, Any]:
-    mname = model if model.startswith("models/") else f"models/{model}"
-    url = f"{API_BASE}/{mname}:generateContent?key={api_key}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")[:600]
-        raise RuntimeError(f"Gemini API {model} HTTP {e.code}: {detail}") from e
-
-
-def _extract_image_and_signature(resp: dict[str, Any]) -> tuple[bytes, str, str | None]:
-    for cand in resp.get("candidates") or []:
-        for part in cand.get("content", {}).get("parts") or []:
-            inline = part.get("inlineData")
-            if inline and inline.get("data"):
-                raw = base64.b64decode(inline["data"])
-                mime = inline.get("mimeType") or "image/png"
-                sig = part.get("thoughtSignature")
-                return raw, mime, sig
-    raise RuntimeError(f"No image returned by Nano Banana 3: {json.dumps(resp)[:400]}")
-
-
 def _save_verified_image(raw_bytes: bytes, out_path: pathlib.Path, background: str = "opaque") -> tuple[int, int]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     suffix = out_path.suffix.lower()
@@ -1038,61 +937,9 @@ def _save_verified_image(raw_bytes: bytes, out_path: pathlib.Path, background: s
     return img.size
 
 
-def verify_graphic_with_vision_api(
-    image_bytes: bytes,
-    expected_texts: list[str],
-    preset: dict[str, Any],
-    api_key: str,
-) -> dict[str, Any]:
-    b64 = base64.b64encode(image_bytes).decode("ascii")
-    no_text = bool(preset.get("no_text"))
-    forbidden = preset.get("forbidden_hex") or []
+# ── Subcommands: render / hero / edit / verify / presets ─────────────────────
 
-    if no_text:
-        rubric = (
-            "1. overlap_free: true if composition is clean.\n"
-            "2. spelling_exact: true ONLY if there is ZERO visible text, letters, numbers, or watermarks.\n"
-            "3. dyslexia_friendly: true if focal subject is clear.\n"
-            f"4. palette_compliant: true if palette matches {preset.get('style_directive')} and avoids {forbidden}."
-        )
-    else:
-        exp_list = "\n".join(f"  - {t}" for t in expected_texts[:30]) if expected_texts else "  (all visible English text)"
-        rubric = (
-            "1. overlap_free: FALSE if ANY badge pill overlaps a card title or any text collides/clips.\n"
-            f"2. spelling_exact: FALSE if any visible word is garbled or misspelled:\n{exp_list}\n"
-            "3. dyslexia_friendly: FALSE if text is illegible, low-contrast, or cramped.\n"
-            f"4. palette_compliant: TRUE if colors match {preset.get('canvas_hex')} / {preset.get('primary_hex')} and avoid {forbidden}."
-        )
-
-    prompt = (
-        f"Inspect this graphic strictly:\n{rubric}\n"
-        'Respond ONLY with JSON: {"overlap_free": true, "spelling_exact": true, "dyslexia_friendly": true, '
-        '"palette_compliant": true, "issues": [], "repair_instruction": ""}'
-    )
-
-    for qm in QA_MODELS:
-        try:
-            resp = _api_post(
-                qm,
-                {
-                    "contents": [{"parts": [{"inlineData": {"mimeType": "image/png", "data": b64}}, {"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-                },
-                api_key=api_key,
-                timeout=60,
-            )
-            verdict = json.loads(resp["candidates"][0]["content"]["parts"][0]["text"])
-            verdict["passed"] = all(bool(verdict.get(k, True)) for k in ("overlap_free", "spelling_exact", "dyslexia_friendly", "palette_compliant"))
-            verdict["qa_model"] = qm
-            return verdict
-        except Exception:
-            continue
-    return {"passed": True, "skipped": True}
-
-
-# ── Subcommands: render / edit / verify / presets ────────────────────────────
-
-def build_master_prompt(user_prompt: str, preset: dict[str, Any], has_wireframe: bool) -> str:
+def build_master_prompt(user_prompt: str, preset: dict[str, Any], has_wireframe: bool, wizard: bool = False) -> str:
     blocks = [f"BRAND & VISUAL STYLE:\n{preset['style_directive']}"]
     if preset.get("forbidden_hex"):
         blocks.append(f"FORBIDDEN COLORS (NEVER USE): {', '.join(preset['forbidden_hex'])}")
@@ -1106,8 +953,11 @@ def build_master_prompt(user_prompt: str, preset: dict[str, Any], has_wireframe:
             "zero added gibberish words, zero cut-off letters. Upgrade the flat wireframe boxes into sleek, tactile "
             "cards with subtle depth, tasteful custom minimal vector icons, luminous progress bars, and balanced contrast."
         )
-    if user_prompt:
-        blocks.append(f"SUBJECT & ART DIRECTION:\n{user_prompt}")
+    subj = (user_prompt or "").rstrip()
+    if wizard:
+        subj = subj.rstrip(".") + WIZARD_CAMEO
+    if subj:
+        blocks.append(f"SUBJECT & ART DIRECTION:\n{subj}")
     return "\n\n".join(blocks)
 
 
@@ -1118,144 +968,81 @@ def cmd_render(args: argparse.Namespace) -> None:
     preset = presets[args.preset]
 
     wireframe_png: bytes | None = None
-    expected_texts: list[str] = list(args.expect or [])
+    expected_texts: list[str] = list(getattr(args, "expect", None) or [])
 
-    if args.spec:
-        spec = json.loads(pathlib.Path(args.spec).read_text(encoding="utf-8"))
+    spec_arg = getattr(args, "spec", None)
+    wireframe_arg = getattr(args, "wireframe", None)
+    if spec_arg:
+        spec = json.loads(pathlib.Path(spec_arg).read_text(encoding="utf-8"))
         wireframe_png, spec_texts = compile_wireframe(spec, preset, aspect=args.aspect)
         expected_texts.extend(spec_texts)
-        if args.save_wireframe:
+        if getattr(args, "save_wireframe", None):
             wf_out = pathlib.Path(args.save_wireframe)
             wf_out.parent.mkdir(parents=True, exist_ok=True)
             wf_out.write_bytes(wireframe_png)
             print(f"[banana-studio] collision-free wireframe saved -> {wf_out}")
-    elif args.wireframe:
-        wireframe_png = pathlib.Path(args.wireframe).read_bytes()
+    elif wireframe_arg:
+        wireframe_png = pathlib.Path(wireframe_arg).read_bytes()
 
-    master_prompt = build_master_prompt(args.prompt or "", preset, has_wireframe=wireframe_png is not None)
+    master_prompt = build_master_prompt(
+        args.prompt or "",
+        preset,
+        has_wireframe=wireframe_png is not None,
+        wizard=bool(getattr(args, "wizard", False)),
+    )
     out_path = pathlib.Path(args.out)
 
-    if args.backend == "api":
-        require_metered_permission(args.allow_metered)
-
     if args.dry_run:
-        est = 0.0 if args.backend == "agy" else SIZE_USD.get(args.size.upper(), 0.0504)
         print(
-            f"dry-run: backend={args.backend} preset={args.preset} aspect={args.aspect} "
-            f"wireframe={bool(wireframe_png)} verify={args.verify} est_usd=${est:.4f} -> {out_path}"
+            f"dry-run: backend=agy preset={args.preset} aspect={args.aspect} "
+            f"wireframe={bool(wireframe_png)} wizard={bool(getattr(args, 'wizard', False))} "
+            f"verify={args.verify} est_usd=$0.0000 -> {out_path}"
         )
         return
 
-    # ── Default Path: $0.00 Subscription via `agy` -> `image-generator` ──────
-    if args.backend == "agy":
-        temp_wf: pathlib.Path | None = None
-        try:
-            ref_paths: list[str] = []
-            if wireframe_png:
-                cache_root = pathlib.Path.home() / ".cache" / "banana-studio"
-                cache_root.mkdir(parents=True, exist_ok=True)
-                temp_wf = cache_root / f"wf-{uuid.uuid4().hex[:10]}.png"
-                temp_wf.write_bytes(wireframe_png)
-                ref_paths.append(str(temp_wf))
-            for rp in args.ref or []:
-                ref_paths.append(str(pathlib.Path(rp).resolve()))
+    temp_wf: pathlib.Path | None = None
+    try:
+        ref_paths: list[str] = []
+        if wireframe_png:
+            cache_root = pathlib.Path.home() / ".cache" / "banana-studio"
+            cache_root.mkdir(parents=True, exist_ok=True)
+            temp_wf = cache_root / f"wf-{uuid.uuid4().hex[:10]}.png"
+            temp_wf.write_bytes(wireframe_png)
+            ref_paths.append(str(temp_wf))
+        for rp in getattr(args, "ref", None) or []:
+            ref_paths.append(str(pathlib.Path(rp).resolve()))
 
-            raw_img, meta = render_or_edit_via_agy(
-                prompt=master_prompt,
-                aspect=args.aspect,
-                image_name=re.sub(r"[^a-zA-Z0-9_-]+", "-", out_path.stem).strip("-") or "banana-graphic",
-                image_paths=ref_paths,
-                expected_texts=expected_texts,
-                preset=preset,
-                verify=args.verify,
-                max_repairs=args.max_repairs,
-                agy_model=args.agy_model,
-                keep_session=args.keep_agy_session,
-            )
-            dims = _save_verified_image(raw_img, out_path, background=args.background)
-            state_cache_path(out_path).write_text(
-                json.dumps(
-                    {
-                        "backend": "agy",
-                        "cost_usd": 0.0,
-                        "preset": args.preset,
-                        "aspect": args.aspect,
-                        "prompt": master_prompt,
-                        "qa": meta.get("qa"),
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-            print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — agy ($0.00 AI Ultra subscription)")
-            return
-        finally:
-            if temp_wf and temp_wf.exists():
-                temp_wf.unlink(missing_ok=True)
-
-    # ── Explicit Opt-In Metered Path (`--backend api --allow-metered`) ───────
-    check_budget_gate()
-    api_key = load_gemini_key()
-
-    user_parts: list[dict[str, Any]] = []
-    if wireframe_png:
-        user_parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(wireframe_png).decode("ascii")}})
-    for ref_path in args.ref or []:
-        raw_ref = pathlib.Path(ref_path).read_bytes()
-        user_parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(raw_ref).decode("ascii")}})
-    user_parts.append({"text": master_prompt})
-
-    image_cfg: dict[str, Any] = {"aspectRatio": args.aspect, "imageSize": args.size.upper()}
-    if args.background and args.background != "auto":
-        image_cfg["background"] = args.background
-    if args.task and args.task != "default":
-        image_cfg["task"] = args.task
-
-    contents: list[dict[str, Any]] = [{"role": "user", "parts": user_parts}]
-    payload = {
-        "contents": contents,
-        "generationConfig": {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_cfg},
-    }
-
-    print(f"[banana-studio] rendering via METERED {args.model} ({args.size} {args.aspect}, preset={args.preset}) …", flush=True)
-    resp = _api_post(args.model, payload, api_key=api_key)
-    record_spend(args.model, args.size, note=f"banana_studio:{args.preset}")
-    raw_img, mime, thought_sig = _extract_image_and_signature(resp)
-
-    png_buf = io.BytesIO()
-    Image.open(io.BytesIO(raw_img)).convert("RGBA" if args.background == "transparent" else "RGB").save(png_buf, format="PNG")
-    current_png = png_buf.getvalue()
-
-    qa_verdict: dict[str, Any] | None = None
-    if args.verify:
-        for attempt in range(args.max_repairs + 1):
-            qa_verdict = verify_graphic_with_vision_api(current_png, expected_texts, preset, api_key=api_key)
-            if qa_verdict.get("passed"):
-                print(f"[banana-studio] Vision QA PASS ({qa_verdict.get('qa_model')}, attempt {attempt + 1})")
-                break
-            issues = "; ".join(qa_verdict.get("issues") or [])
-            repair = qa_verdict.get("repair_instruction") or f"Fix layout/text issues: {issues}"
-            if attempt >= args.max_repairs:
-                break
-            check_budget_gate()
-            model_part: dict[str, Any] = {"inlineData": {"mimeType": mime, "data": base64.b64encode(raw_img).decode("ascii")}}
-            if thought_sig:
-                model_part["thoughtSignature"] = thought_sig
-            contents.append({"role": "model", "parts": [model_part]})
-            contents.append({"role": "user", "parts": [{"text": f"SURGICAL REPAIR: {repair}\nKeep all other elements unchanged."}]})
-            resp = _api_post(args.model, payload, api_key=api_key)
-            record_spend(args.model, args.size, note=f"banana_studio:repair{attempt + 1}")
-            raw_img, mime, thought_sig = _extract_image_and_signature(resp)
-            png_buf = io.BytesIO()
-            Image.open(io.BytesIO(raw_img)).convert("RGBA" if args.background == "transparent" else "RGB").save(png_buf, format="PNG")
-            current_png = png_buf.getvalue()
-
-    dims = _save_verified_image(current_png, out_path, background=args.background)
-    state_cache_path(out_path).write_text(
-        json.dumps({"backend": "api", "model": args.model, "preset": args.preset, "aspect": args.aspect, "size": args.size, "prompt": master_prompt, "thoughtSignature": thought_sig, "qa": qa_verdict}, indent=2),
-        encoding="utf-8",
-    )
-    print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — {args.model} (metered)")
+        raw_img, meta = render_or_edit_via_agy(
+            prompt=master_prompt,
+            aspect=args.aspect,
+            image_name=re.sub(r"[^a-zA-Z0-9_-]+", "-", out_path.stem).strip("-") or "banana-graphic",
+            image_paths=ref_paths,
+            expected_texts=expected_texts,
+            preset=preset,
+            verify=args.verify,
+            max_repairs=args.max_repairs,
+            agy_model=args.agy_model,
+            keep_session=args.keep_agy_session,
+        )
+        dims = _save_verified_image(raw_img, out_path, background=getattr(args, "background", "opaque"))
+        state_cache_path(out_path).write_text(
+            json.dumps(
+                {
+                    "backend": "agy",
+                    "cost_usd": 0.0,
+                    "preset": args.preset,
+                    "aspect": args.aspect,
+                    "prompt": master_prompt,
+                    "qa": meta.get("qa"),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — agy ($0.00 AI Ultra subscription)")
+    finally:
+        if temp_wf and temp_wf.exists():
+            temp_wf.unlink(missing_ok=True)
 
 
 def cmd_edit(args: argparse.Namespace) -> None:
@@ -1266,77 +1053,41 @@ def cmd_edit(args: argparse.Namespace) -> None:
     saved = json.loads(state_cache_path(in_path).read_text(encoding="utf-8")) if state_cache_path(in_path).exists() else {}
     aspect = args.aspect or saved.get("aspect") or "16:9"
 
-    if args.backend == "api":
-        require_metered_permission(args.allow_metered)
-
     if args.dry_run:
-        est = 0.0 if args.backend == "agy" else SIZE_USD.get((args.size or "2K").upper(), 0.0504)
-        print(f"dry-run edit: backend={args.backend} in={in_path} est_usd=${est:.4f} -> {out_path}")
+        print(f"dry-run edit: backend=agy in={in_path} est_usd=$0.0000 -> {out_path}")
         return
 
-    if args.backend == "agy":
-        presets = load_all_presets(args.brand_file)
-        preset = presets.get(saved.get("preset") or "sanctum-infographic", BUILTIN_PRESETS["sanctum-infographic"])
-        edit_prompt = (
-            f"SURGICAL EDIT OF ATTACHED IMAGE: {args.instruction}\n"
-            "Keep the overall composition, untouched cards, background lighting, colors, icons, and remaining text completely unchanged."
-        )
-        raw_out, meta = render_or_edit_via_agy(
-            prompt=edit_prompt,
-            aspect=aspect,
-            image_name=f"{out_path.stem}-edit",
-            image_paths=[str(in_path.resolve())],
-            expected_texts=[],
-            preset=preset,
-            verify=args.verify,
-            max_repairs=1,
-            agy_model=args.agy_model,
-            keep_session=args.keep_agy_session,
-        )
-        dims = _save_verified_image(raw_out, out_path)
-        state_cache_path(out_path).write_text(
-            json.dumps({**saved, "backend": "agy", "cost_usd": 0.0, "aspect": aspect, "qa": meta.get("qa")}, indent=2),
-            encoding="utf-8",
-        )
-        print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — edited via agy ($0.00 AI Ultra subscription)")
-        return
-
-    # Metered API edit fallback
-    check_budget_gate()
-    api_key = load_gemini_key()
-    size = (args.size or saved.get("size") or "2K").upper()
-    b64_in = base64.b64encode(in_path.read_bytes()).decode("ascii")
-    thought_sig = saved.get("thoughtSignature")
-    if thought_sig:
-        contents = [
-            {"role": "user", "parts": [{"text": saved.get("prompt") or "Publication graphic."}]},
-            {"role": "model", "parts": [{"inlineData": {"mimeType": "image/png", "data": b64_in}, "thoughtSignature": thought_sig}]},
-            {"role": "user", "parts": [{"text": f"SURGICAL EDIT: {args.instruction}\nPreserve all untouched regions identically."}]},
-        ]
-    else:
-        contents = [{"role": "user", "parts": [{"inlineData": {"mimeType": "image/png", "data": b64_in}}, {"text": f"SURGICAL EDIT: {args.instruction}"}]}]
-
-    resp = _api_post(
-        args.model,
-        {"contents": contents, "generationConfig": {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": {"aspectRatio": aspect, "imageSize": size}}},
-        api_key=api_key,
+    presets = load_all_presets(args.brand_file)
+    preset = presets.get(saved.get("preset") or "sanctum-infographic", BUILTIN_PRESETS["sanctum-infographic"])
+    edit_prompt = (
+        f"SURGICAL EDIT OF ATTACHED IMAGE: {args.instruction}\n"
+        "Keep the overall composition, untouched cards, background lighting, colors, icons, and remaining text completely unchanged."
     )
-    record_spend(args.model, size, note="banana_studio:edit")
-    raw_out, _, new_sig = _extract_image_and_signature(resp)
+    raw_out, meta = render_or_edit_via_agy(
+        prompt=edit_prompt,
+        aspect=aspect,
+        image_name=f"{out_path.stem}-edit",
+        image_paths=[str(in_path.resolve())],
+        expected_texts=[],
+        preset=preset,
+        verify=args.verify,
+        max_repairs=1,
+        agy_model=args.agy_model,
+        keep_session=args.keep_agy_session,
+    )
     dims = _save_verified_image(raw_out, out_path)
-    state_cache_path(out_path).write_text(json.dumps({**saved, "backend": "api", "model": args.model, "aspect": aspect, "size": size, "thoughtSignature": new_sig}, indent=2), encoding="utf-8")
-    print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — edited via {args.model} (metered)")
+    state_cache_path(out_path).write_text(
+        json.dumps({**saved, "backend": "agy", "cost_usd": 0.0, "aspect": aspect, "qa": meta.get("qa")}, indent=2),
+        encoding="utf-8",
+    )
+    print(f"OK {out_path} ({dims[0]}x{dims[1]}, {out_path.stat().st_size} bytes) — edited via agy ($0.00 AI Ultra subscription)")
 
 
 def cmd_verify(args: argparse.Namespace) -> None:
     presets = load_all_presets(args.brand_file)
     preset = presets.get(args.preset, BUILTIN_PRESETS["sanctum-infographic"])
     in_path = pathlib.Path(args.input)
-    if args.backend == "api":
-        require_metered_permission(args.allow_metered)
-        verdict = verify_graphic_with_vision_api(in_path.read_bytes(), list(args.expect or []), preset, api_key=load_gemini_key())
-    else:
-        verdict = verify_via_agy(in_path, list(args.expect or []), preset, agy_model=args.agy_model)
+    verdict = verify_via_agy(in_path, list(args.expect or []), preset, agy_model=args.agy_model)
     print(json.dumps(verdict, indent=2))
     if not verdict.get("passed"):
         sys.exit(1)
@@ -1349,53 +1100,59 @@ def cmd_presets(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Subscription-First ($0 Ultra via `agy`) Graphic & Diagram Studio")
+    ap = argparse.ArgumentParser(description="Centralized $0 Subscription-Only (`agy` -> Nano Banana) Graphic & Hero Studio")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_ren = sub.add_parser("render", help="Render a hero, sketch, or layout-locked diagram ($0 via `agy` by default)")
+    p_ren = sub.add_parser("render", help="Render a layout-locked diagram, infographic, or custom graphic ($0 via `agy`)")
     p_ren.add_argument("--out", required=True, help="Output image path (.png, .jpg, .webp)")
-    p_ren.add_argument("--backend", default="agy", choices=["agy", "api"], help="agy=$0 AI Ultra subscription (default); api=metered Developer API (requires --allow-metered)")
-    p_ren.add_argument("--allow-metered", action="store_true", help="Explicitly permit metered GCP API spend when using --backend api")
     p_ren.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL, help="Coordinator model inside `agy` (default: Gemini 4 Hydrogen (Low))")
     p_ren.add_argument("--keep-agy-session", action="store_true", help="Do not auto-clean the ephemeral `agy` helper conversation")
     p_ren.add_argument("--prompt", default="", help="Subject & art direction prompt")
+    p_ren.add_argument("--wizard", action="store_true", help="Include the subtle background Wizard cameo")
     p_ren.add_argument("--spec", help="JSON layout spec file (cards_grid, columns_flow, timeline_steps)")
     p_ren.add_argument("--save-wireframe", help="Optional path to save the compiled collision-free wireframe PNG")
     p_ren.add_argument("--wireframe", help="Existing wireframe PNG path for spatial conditioning")
     p_ren.add_argument("--ref", action="append", help="Additional reference PNG(s) for style/character consistency")
     p_ren.add_argument("--preset", default="sanctum-infographic", help="Brand preset name (run `presets` to list)")
     p_ren.add_argument("--brand-file", help="Optional external brand pack JSON file")
-    p_ren.add_argument("--aspect", default="16:9", help="Aspect ratio (16:9, 4:3, 1:1, 3:2, 4:5, 21:9, 4:1)")
-    p_ren.add_argument("--size", default="2K", choices=["1K", "2K", "4K", "8K"], help="Resolution tier when using --backend api")
+    p_ren.add_argument("--aspect", default="16:9", help="Aspect ratio (16:9, 4:3, 1:1, 3:2, 4:5, 9:16, 21:9, 4:1)")
     p_ren.add_argument("--background", default="opaque", choices=["auto", "opaque", "transparent"])
-    p_ren.add_argument("--task", default="default", choices=["default", "SVG_LAYERING", "UPSCALE"])
-    p_ren.add_argument("--model", default=DEFAULT_MODEL)
     p_ren.add_argument("--expect", action="append", help="Expected verbatim strings for Vision QA verification")
     p_ren.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True, help="Run Vision QA + auto-repair (default: on)")
     p_ren.add_argument("--max-repairs", type=int, default=2)
     p_ren.add_argument("--dry-run", action="store_true")
     p_ren.set_defaults(func=cmd_render)
 
-    p_ed = sub.add_parser("edit", help="Surgical image edit ($0 via `agy` ImagePaths by default)")
+    p_hero = sub.add_parser("hero", help="Render a zero-text hero or architectural sketch ($0 via `agy`)")
+    p_hero.add_argument("--out", required=True, help="Output hero image path (.png)")
+    p_hero.add_argument("--prompt", required=True, help="Scene & art direction prompt")
+    p_hero.add_argument("--preset", default="sanctum-hero", help="Hero preset (sanctum-hero, sanctum-sketch, sanctum-pencil, or custom brand preset)")
+    p_hero.add_argument("--wizard", action="store_true", help="Include the subtle background Wizard cameo")
+    p_hero.add_argument("--aspect", default="16:9", help="Aspect ratio (default: 16:9)")
+    p_hero.add_argument("--ref", action="append", help="Optional reference image(s) for style/character consistency")
+    p_hero.add_argument("--brand-file", help="Optional external brand pack JSON file")
+    p_hero.add_argument("--background", default="opaque", choices=["auto", "opaque", "transparent"])
+    p_hero.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL)
+    p_hero.add_argument("--keep-agy-session", action="store_true")
+    p_hero.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True, help="Verify zero stray text/watermarks (default: on)")
+    p_hero.add_argument("--max-repairs", type=int, default=2)
+    p_hero.add_argument("--dry-run", action="store_true")
+    p_hero.set_defaults(func=cmd_render)
+
+    p_ed = sub.add_parser("edit", help="Surgical image edit via `ImagePaths` conditioning ($0 via `agy`)")
     p_ed.add_argument("--in", dest="input", required=True)
     p_ed.add_argument("--out", help="Output path (defaults to in-place overwrite)")
     p_ed.add_argument("--instruction", required=True)
-    p_ed.add_argument("--backend", default="agy", choices=["agy", "api"])
-    p_ed.add_argument("--allow-metered", action="store_true")
     p_ed.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL)
     p_ed.add_argument("--keep-agy-session", action="store_true")
     p_ed.add_argument("--brand-file")
     p_ed.add_argument("--aspect")
-    p_ed.add_argument("--size", choices=["1K", "2K", "4K", "8K"])
-    p_ed.add_argument("--model", default=DEFAULT_MODEL)
     p_ed.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True)
     p_ed.add_argument("--dry-run", action="store_true")
     p_ed.set_defaults(func=cmd_edit)
 
-    p_ver = sub.add_parser("verify", help="Audit an image for overlaps, typos, and palette ($0 via `agy` by default)")
+    p_ver = sub.add_parser("verify", help="Audit an image for overlaps, typos, and palette ($0 via `agy`)")
     p_ver.add_argument("--in", dest="input", required=True)
-    p_ver.add_argument("--backend", default="agy", choices=["agy", "api"])
-    p_ver.add_argument("--allow-metered", action="store_true")
     p_ver.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL)
     p_ver.add_argument("--preset", default="sanctum-infographic")
     p_ver.add_argument("--brand-file")

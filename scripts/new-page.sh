@@ -55,4 +55,4 @@ Asides earn their place with personality.
 MDX
 
 echo "created: $PAGE_PATH"
-echo "next: generate hero + validate with scripts/contrib-check.py $SLUG.mdx"
+echo "next: banana-studio hero --preset sanctum-sketch --prompt '...' --out $IMG_DIR/hero-$SLUG_LEAF.png && python3 scripts/contrib-check.py $PAGE_PATH"

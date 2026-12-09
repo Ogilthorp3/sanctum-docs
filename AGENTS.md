@@ -12,20 +12,24 @@ in CI. None of them are suggestions.
 
 ## The eight you can't skip
 
-1. **Every new page has a unique hero image — rendered $0 subscription-first.**
+1. **Every new page has a unique hero image — rendered at `$0` via `banana-studio`.**
    Pencil sketch (or colorful 16:9 sci-fi hero in `architecture/`), dark
-   background, one teal or amber accent halo. Generate heroes with
-   `tools/gen_hero_image.py` and structured visual storyboards / diagrams with
-   `tools/banana_studio.py` (`~/.sanctum/bin/banana-studio`). Both default to
-   **`$0.00` via `agy`** (driving Antigravity's `image-generator` subagent on
-   the AI Ultra subscription, with Pillow collision-free wireframe conditioning
-   and in-session Vision QA). Never pass `--allow-metered` unless deliberately
-   authorized. The image goes in `<category>/images/` next to the page. No SVGs
-   for heroes. No stock photos. No clip art. **Unique means visually unique**:
-   never reuse another page's art and never near-duplicate a composition — the
-   deploy gate runs `python3 tools/hero-dupe-check.py . 10` (perceptual hash;
-   needs `pillow`) and fails on any two pages whose heroes look alike, even
-   with different bytes. Regenerate the duplicate; do not lower the threshold.
+   background, one teal or amber accent halo. Generate both heroes and
+   structured visual storyboards / diagrams exclusively with
+   `tools/banana_studio.py` (`~/.sanctum/bin/banana-studio`):
+   - Heroes & inline sketches: `banana-studio hero --preset sanctum-hero|sanctum-sketch --prompt "..." --out ...`
+   - Diagrams & storyboards: `banana-studio render --preset sanctum-infographic --spec layout.json --out ...`
+   - Surgical edits: `banana-studio edit --in ... --instruction "..."`
+   `banana-studio` runs **100% at `$0.00` via `agy`** (driving Antigravity's
+   `image-generator` Nano Banana subagent on the AI Ultra subscription, with
+   Pillow collision-free wireframe conditioning and in-session Vision QA — no
+   paid API routes exist). The image goes in `<category>/images/` next to the
+   page. No SVGs for heroes. No stock photos. No clip art. **Unique means
+   visually unique**: never reuse another page's art and never near-duplicate a
+   composition — the deploy gate runs `python3 tools/hero-dupe-check.py . 10`
+   (perceptual hash; needs `pillow`) and fails on any two pages whose heroes
+   look alike, even with different bytes. Regenerate the duplicate; do not
+   lower the threshold.
 
 2. **No emojis in prose.** The only allowed files are the Holocron portal
    pages — `index.mdx`, `index-qc.mdx`, and `qc.mdx` — which use `⚜` and

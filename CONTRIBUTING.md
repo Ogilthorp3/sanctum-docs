@@ -277,42 +277,36 @@ Everything outside the architecture sidebar (guides, operations, reference, agen
 
 ### Generation Tool
 
-We use a single canonical tool **in this repo** (`sanctum-docs/tools/gen_hero_image.py`) to generate heroes. It is the only hero generator in the haus — there is deliberately no copy in the parent Claude_Code repo. It has two backends behind one entry point:
+We use **one single canonical `$0` subscription tool** in this repo (`tools/banana_studio.py`, symlinked on `PATH` as `~/.sanctum/bin/banana-studio`) for every hero, inline pencil sketch, and structured diagram. All legacy metered image APIs and local Flux/H3 hero wrappers are retired.
 
-- **`--backend auto` (default)** — try **MiniMax H3** in `~/Projects/comfy-lab` first (short T2V, harvest a mid-frame). If Comfy/H3 is down and the internet is up, Imagen (metered). If offline, Flux. H3 is the 2026-08 house still path.
-- **`--backend h3`** — force MiniMax H3. Needs ComfyUI + the H3 cold pack.
-- **`--backend imagen`** — force the metered Google API.
-- **`--backend local` / `--backend remote`** — force Flux here / on the render host. Outage path, not the preferred one.
+`banana-studio` runs exclusively at **`$0.00`** by driving the local `agy` CLI's built-in `image-generator` (Nano Banana) subagent on the Google AI Ultra subscription, transcoding every artifact into a verified PNG, running in-session multimodal `read_file` Vision QA, and auto-cleaning its ephemeral helper conversation (`agy conversations clean -y`).
 
 ```bash
-# Default $0 subscription-first hero path (`auto` -> `agy` on AI Ultra, $0.00 GCP spend):
-~/.sanctum/cli-venv/bin/python tools/gen_hero_image.py \
+# 1. Architecture sci-fi hero or section pencil sketch ($0.00 via `agy`):
+~/.sanctum/bin/banana-studio hero \
+  --preset sanctum-hero \
   --prompt "Your detailed prompt here..." \
   --out src/content/docs/[path]/images/hero-name.png
 
-# Default $0 subscription-first diagrams & visual storyboards (`agy` + wireframe + Vision QA):
+# (Use `--preset sanctum-sketch` for dark-slate pencil sketches, or add `--wizard` for the subtle Wizard cameo.)
+
+# 2. Collision-free diagrams & visual storyboards (`agy` + Pillow wireframe + Vision QA):
 ~/.sanctum/bin/banana-studio render \
   --preset sanctum-infographic \
   --spec path/to/layout-spec.json \
   --out src/content/docs/[path]/images/diagram-name.png
 
-# Surgical edit at $0 via `agy` ImagePaths conditioning:
+# 3. Surgical edit via `ImagePaths` conditioning ($0.00 via `agy`):
 ~/.sanctum/bin/banana-studio edit \
   --in src/content/docs/[path]/images/diagram-name.png \
   --instruction "Widen top-right badge clearance by 20px; keep all other elements identical"
-
-# Free-or-nothing local Flux on the render host (when offline):
-python3 tools/gen_hero_image.py --backend remote \
-  --prompt "..." --out src/content/docs/[path]/images/hero-name.png
 ```
 
-**Subscription-first (`$0.00` via `agy`) is the house standard.** Both `tools/banana_studio.py` and `tools/gen_hero_image.py` drive the local `agy` CLI's `image-generator` subagent on the AI Ultra subscription by default—passing Pillow's mathematically collision-free wireframe PNG via `ImagePaths`, inspecting the result in-session via `read_file` for Vision QA, and cleaning up the ephemeral helper conversation (`$0.00` metered spend). Metered Gemini Developer API calls (`--backend api --allow-metered` on `gemini-nano-banana-3`, `~$0.05` at 2K) are hard-blocked unless `--allow-metered` is explicitly passed. Whenever a diagram contains cards, badges, progress meters, or multi-column flows, pass a JSON `--spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than hand-guessing raw SVG coordinates. External documentation repositories can supply custom brand palettes via `--brand-file` or `~/.config/banana-studio/brands/*.json`.
+**Why layout specs are mandatory for diagrams.** Whenever a graphic contains cards, top-right status badges, progress meters, multi-column topologies, or multi-step timelines, pass a JSON `--spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than hand-guessing raw SVG coordinates. `banana-studio` measures exact TrueType bounding boxes in Pillow, wraps card titles before `badge_left - 24px`, asserts zero pixel overlap across all text and badge boxes, and feeds that wireframe PNG via `ImagePaths` to Nano Banana. External documentation repositories can supply custom brand palettes via `--brand-file` or `~/.config/banana-studio/brands/*.json`.
 
-`--dry-run` is safe on every backend: it never calls the paid API and never writes a file. That was not true before 2026-08-12 — `gen_imagen()` ignored the flag entirely and a "dry" run bought a real image.
+`--dry-run` compiles and collision-checks any `--spec` locally without invoking `agy` or writing the target output file.
 
-**The offline path is currently broken.** The render host's HuggingFace cache is empty (no FLUX.1-dev snapshot), so with no internet there is no working generator at all — the tool now says exactly that instead of pretending it can fall back. Restoring those weights to the render host is what fixes it. Never render Flux on the Mini: one render peaks ~36 GiB. Set `SANCTUM_FLUX_VENV` if the torch/diffusers venv lives elsewhere.
-
-**Never use Rube/Composio for image generation.** Rube is deprecated. All external service access uses direct APIs or native MCP integrations — no intermediary platforms.
+**Never use Rube/Composio or metered image APIs.** All visual assets render through `banana-studio` on the subscription path.
 
 ### Prompt Templates
 

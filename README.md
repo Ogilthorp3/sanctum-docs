@@ -44,8 +44,8 @@ against live state on `manoir` and surfaces any divergence.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) (substantial — covers editorial
-voice, drift discipline, illustration sourcing, and the doc-types
-taxonomy). Editorial roadmap lives in [HERO_ROADMAP.md](HERO_ROADMAP.md).
+voice, drift discipline, `$0` subscription-only `banana-studio` illustration
+generation, and the doc-types taxonomy).
 
 ## License
 

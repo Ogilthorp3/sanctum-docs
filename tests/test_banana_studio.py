@@ -1,4 +1,4 @@
-"""Tests for tools/banana_studio.py deterministic wireframe layout & collision guard."""
+"""Tests for tools/banana_studio.py ($0 subscription-only engine, wireframe compiler, and agy bridge)."""
 from __future__ import annotations
 
 import importlib.util
@@ -109,7 +109,7 @@ def test_collision_detector_rejects_overlapping_boxes():
         ])
 
 
-def test_dry_run_never_calls_network_and_defaults_to_zero_dollar_agy(tmp_path):
+def test_render_and_hero_dry_run_always_zero_dollar_agy(tmp_path):
     out = tmp_path / "out.png"
     r = subprocess.run(
         [sys.executable, str(TOOL), "render", "--dry-run", "--prompt", "test", "--out", str(out)],
@@ -121,6 +121,25 @@ def test_dry_run_never_calls_network_and_defaults_to_zero_dollar_agy(tmp_path):
     assert "backend=agy" in r.stdout
     assert "est_usd=$0.0000" in r.stdout
     assert not out.exists()
+
+    hero_out = tmp_path / "hero.png"
+    rh = subprocess.run(
+        [sys.executable, str(TOOL), "hero", "--dry-run", "--wizard", "--prompt", "observatory", "--out", str(hero_out)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "backend=agy" in rh.stdout
+    assert "preset=sanctum-hero" in rh.stdout
+    assert "wizard=True" in rh.stdout
+    assert "est_usd=$0.0000" in rh.stdout
+    assert not hero_out.exists()
+
+
+def test_wizard_cameo_appended_when_requested():
+    bs = _load_module()
+    p = bs.build_master_prompt("A quiet workshop", bs.BUILTIN_PRESETS["sanctum-sketch"], has_wireframe=False, wizard=True)
+    assert "robed wizard figure with long dreadlocks" in p
 
 
 def test_parse_agy_json_output_prefers_structured_output_when_response_empty():
@@ -156,16 +175,16 @@ def test_parse_agy_json_recovers_from_brain_transcript_when_finish_omitted(tmp_p
     assert data["subagent_id"] == "sub-9"
 
 
-def test_metered_api_backend_blocked_without_allow_metered(tmp_path):
-    """Subscription-first doctrine: --backend api must refuse to run without --allow-metered."""
-    out = tmp_path / "out.png"
-    env = {k: v for k, v in __import__("os").environ.items() if k != "BANANA_ALLOW_METERED"}
-    r = subprocess.run(
-        [sys.executable, str(TOOL), "render", "--backend", "api", "--prompt", "test", "--out", str(out)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    assert r.returncode != 0
-    assert "SUBSCRIPTION-FIRST DOCTRINE" in (r.stderr + r.stdout)
-    assert not out.exists()
+def test_zero_paid_api_routes_or_keys_in_banana_studio():
+    """Subscription-only invariant: no paid Gemini/xAI/OpenRouter endpoints or API keys may exist in banana_studio.py."""
+    src = TOOL.read_text(encoding="utf-8")
+    for forbidden in (
+        "generativelanguage.googleapis.com",
+        "api.x.ai",
+        "openrouter.ai",
+        "GEMINI_API_KEY",
+        "XAI_API_KEY",
+        "--allow-metered",
+        "--backend",
+    ):
+        assert forbidden not in src, f"Forbidden paid-route token found in banana_studio.py: {forbidden}"
