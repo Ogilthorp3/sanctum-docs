@@ -213,3 +213,43 @@ One line on the bridge stays open on purpose. The bridge talks to the box over S
 - **Live state (`D`):** the bridge has run build `8740be3` since December 9, 15:23:19, and its running file, its stamp and its manifest agreed at 15:23:31. The sentinel's first run, at 15:24, found them in agreement. Drift-sentinel's runs since 15:25 report no bridge down, and its presence check takes its sample again: 3 of 3 runs by 15:35. The policy file is readable by the service group, and the permissions check passes. The box's address has been back in the endpoints file since 15:54, and drift-sentinel's 15:55 run checked 11 policies, found 0 orphans and logged a clean run.
 - **Merged (`M`):** the lane, the provenance check, the sentinel, the manifest, the permissions fix and the resolver fix are in the haus's config repo, each suite registered in the test runner.
 </Aside>
+
+## Annex 4: the files that were not ours
+
+The same sweep left two faults on the list, and they turned out to be one question asked by two programs: whose files are these? One program could not delete files that belonged to someone else. The other deleted files that were not its own.
+
+### Twelve days behind
+
+The haus runs screen-time at a second site too, with its own engine and its own copy of the rules. Every 15 minutes the hub compares that copy with its own: the front door, the engine, the worker and the Python packages they run on. When they differ, the hub ships its build. A small receiver at the other end installs it, proves it, and keeps the previous build to roll back to.
+
+From November 27 at 14:57, every attempt failed the same way, with a permission error inside the receiver: 440 times in twelve days, and each one paged. The second site kept enforcing its curfews with the build it had. Twelve days of changes never reached it.
+
+The receiver runs as the operator's account. The engine at that site runs as a service user of its own. The packages arrived from the hub with their folders writable by the group, so whenever the engine ran, Python wrote its bytecode caches into them as the service user. At each shipment the receiver sets the running packages aside, and first it has to delete the ones it set aside the time before. It could not delete what another user had created inside them. So it stopped there, before it had changed anything, which is the right place to stop.
+
+Behind that lock sat a second one. The screen-time database had come to belong to the service user, readable by that user alone. The engine resets those permissions every time it starts, and it could, because it owned the file. The receiver backs the database up before it installs anything, and it could not read it. On the hub the same file belongs to the operator, and the service group reads it.
+
+The fix went into the hub, not the receiver. The receiver is pinned by its hash, and changing it means running the install kit at that site as an administrator. The hub now clears the group and world write bits on everything it packs. The check that proves both sides run the same packages hashes paths and contents, not permissions, so the receiver accepts the new shipment as it is. A one-time cleanup at the second site removed the 116 entries the service user had written into each of the two package trees, and gave the database back to the operator, with read and write for the service group. When the engine next starts, its reset will fail, and its code already ignores that failure.
+
+At 16:46 the next pass shipped the build, proved it, and kept the old one to roll back to. The new packages hold nothing the service user wrote, and only their owner can write to them.
+
+### The blocks screen-time never made
+
+R2D2, the haus's repair loop, has a heal for the box. When Force Flow has released a group of devices and a DNS block file on the box still names one of them, the heal deletes it. The previous annex gave that heal its address back, after its read-only half had found nothing to clean. The half that writes was next.
+
+It deleted every block file that named one of the group's devices, whoever had made the block. The box holds blocks screen-time never made. On December 9 there were four Family Protect blocks, for adult content, gambling, violence and drugs, scoped to one device. That device belonged to no screen group, so nothing was at risk that day. Put the same protection on a device in a screen group, and the group's next release would have been enough. R2D2 promotes a heal to a real run after one clean dry run, and the heal would have deleted the protection, logged a clean heal and confirmed that nothing was left.
+
+Now one small module decides, and the heal and its detector both ask it. It allows two deletions. A block file whose policy record is gone is an orphan, the case the heal was written for. A DNS block on exactly one of the group's devices, DNS-only, with no purpose and no tag, is the shape of the rule the bridge makes for screen-time. Everything else stays, and the heal names each block it keeps and why. A record it cannot read stays too. Both programs used to accept any host key that answered at the box's address. They now refuse a box whose key they do not already know.
+
+The tests build a box out of files: fake `ssh`, `redis-cli` and `sudo` that run the heal's own remote scripts against fixture block files and records. Run against that box, the old heal deleted its Family Protect block, a block covering two devices and a device pause. Nine of the new checks fail against the old heal and detector. Then the live heal ran in dry-run mode against the real box, for each of the 13 released groups that list devices: nothing to delete, nothing to keep. The live detector made the same 13 surveys without an error, and the four Family Protect blocks, checked on their own, came back "keep".
+
+### What stays open
+
+The bridge has a cleanup of its own. When a curfew ends, it deletes every DNS block scoped to the device, so a domain block someone sets by hand on one device still goes at the end of the next curfew. Category blocks like Family Protect are untouched. Changing that is a change to the bridge, through the previous annex's lane, with the operator present. The ownership test also reads a shape, not a signature: a hand-made block of exactly the bridge's shape would pass for screen-time's own. The lasting fix is for the bridge to mark what it creates.
+
+The receiver keeps one flaw of its own. Before it installs anything, it records the database's schema, so that a rollback can put the database back. It opens the database read-only to do that, and a database in WAL mode cannot be opened that way while its shared-memory file is missing, as it was on December 9. A rollback that day would have left the database as it was. The fix is in the receiver, so it waits for the next run of the kit.
+
+<Aside type="tip" title="Receipt, fourth annex">
+- **Tests (`E`):** Fleet Sync `94/94`, new in the test runner, and R2D2's tests `109/109`, both from the live tree. The packing check fails against the old packer, and nine of the new ownership checks fail against the old heal and detector. The runner's self-healing part also holds two Qui-Gon label checks that have failed since December 1, before this work. They are on the list.
+- **Live state (`D`):** the second site took the build on December 9 at 16:46, and the scheduled pass at 17:01 found it matching the hub. Neither package tree there holds anything the service user wrote. The heal and its detector have been live since 16:51. R2D2's first cycle after that, at 16:55, ran clean, and the dry run and the detector's surveys above found nothing to delete.
+- **Merged (`M`):** both fixes and their tests are in the haus's config repo, each suite registered in the test runner.
+</Aside>
