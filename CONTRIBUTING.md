@@ -86,6 +86,13 @@ Things that will bite you go here. Be specific about the bite.
 
 Every Aside should have personality. "Don't do this" is a warning. "This will silently eat your config at 3am and you will blame DNS" is a Sanctum warning.
 
+### Visual-First & Dyslexia-Friendly Layout
+
+Body prose across `sanctum.run` is justified (`text-align: justify`), which looks crisp on short blocks and creates wide word-spacing rivers when a page stacks 120-word paragraphs or five-column text tables. Follow the visual-first pattern established on [Wintermute](/architecture/wintermute-switchboard/):
+
+- **Show the shape before the paragraphs.** Open comparisons, multi-node topologies, and multi-round timelines with a click-to-zoom `<ZoomImage>` storyboard compiled through `tools/banana_studio.py --spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than wide Markdown tables or raw monospace ASCII trees.
+- **Keep paragraphs to 1–2 sentences** and group parallel concepts into Starlight `<CardGrid>` / `<Card>` blocks or `<Steps>`. Inside cards, narrow rag-right columns (~40 characters wide) eliminate visual crowding and stay effortless for dyslexic and visual thinkers to scan.
+
 ## Code Examples
 
 Real **ports**. Real **paths** (with the canonical username — see below). Real **service names**. Everything else — IPs, MAC addresses, hostnames, phone numbers, tokens, UUIDs, email addresses, personal identifiers — uses the canonical placeholders. If a reader can use your code example to find the haus on a network, you have failed the reader and the haus.
@@ -278,30 +285,28 @@ We use a single canonical tool **in this repo** (`sanctum-docs/tools/gen_hero_im
 - **`--backend local` / `--backend remote`** — force Flux here / on the render host. Outage path, not the preferred one.
 
 ```bash
-# Normal hero path — defaults to gemini-nano-banana-3 ($0.0504 at 2K):
+# Default $0 subscription-first hero path (`auto` -> `agy` on AI Ultra, $0.00 GCP spend):
 ~/.sanctum/cli-venv/bin/python tools/gen_hero_image.py \
   --prompt "Your detailed prompt here..." \
   --out src/content/docs/[path]/images/hero-name.png
-  # optional: --aspect 16:9  --steps 40
 
-# Layout-locked diagrams, scorecards & visual storyboards (Nano Banana 3 + Vision QA):
+# Default $0 subscription-first diagrams & visual storyboards (`agy` + wireframe + Vision QA):
 ~/.sanctum/bin/banana-studio render \
   --preset sanctum-infographic \
   --spec path/to/layout-spec.json \
-  --size 2K \
   --out src/content/docs/[path]/images/diagram-name.png
 
-# Surgical multi-turn tweak using cached thoughtSignature:
+# Surgical edit at $0 via `agy` ImagePaths conditioning:
 ~/.sanctum/bin/banana-studio edit \
   --in src/content/docs/[path]/images/diagram-name.png \
   --instruction "Widen top-right badge clearance by 20px; keep all other elements identical"
 
-# Free-or-nothing (no spend, ever) — Flux on the render host:
+# Free-or-nothing local Flux on the render host (when offline):
 python3 tools/gen_hero_image.py --backend remote \
   --prompt "..." --out src/content/docs/[path]/images/hero-name.png
 ```
 
-**Nano Banana 3 (`tools/banana_studio.py`) is the house standard for structured infographics and visual storyboards.** Whenever a diagram contains cards, badges, progress meters, or multi-column flows, pass a JSON `--spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than hand-guessing raw SVG coordinates. `banana_studio.py` measures TrueType bounding boxes in Pillow, asserts `0 px` text/badge overlap, feeds that blueprint PNG into `gemini-nano-banana-3` (`~$0.05` per 2K render), audits the output with Gemini Flash Vision (`--verify`), and caches the `thoughtSignature` for lossless follow-up edits. External documentation repositories can supply custom brand palettes via `--brand-file` or `~/.config/banana-studio/brands/*.json`.
+**Subscription-first (`$0.00` via `agy`) is the house standard.** Both `tools/banana_studio.py` and `tools/gen_hero_image.py` drive the local `agy` CLI's `image-generator` subagent on the AI Ultra subscription by default—passing Pillow's mathematically collision-free wireframe PNG via `ImagePaths`, inspecting the result in-session via `read_file` for Vision QA, and cleaning up the ephemeral helper conversation (`$0.00` metered spend). Metered Gemini Developer API calls (`--backend api --allow-metered` on `gemini-nano-banana-3`, `~$0.05` at 2K) are hard-blocked unless `--allow-metered` is explicitly passed. Whenever a diagram contains cards, badges, progress meters, or multi-column flows, pass a JSON `--spec` (`cards_grid`, `columns_flow`, or `timeline_steps`) rather than hand-guessing raw SVG coordinates. External documentation repositories can supply custom brand palettes via `--brand-file` or `~/.config/banana-studio/brands/*.json`.
 
 `--dry-run` is safe on every backend: it never calls the paid API and never writes a file. That was not true before 2026-08-12 — `gen_imagen()` ignored the flag entirely and a "dry" run bought a real image.
 

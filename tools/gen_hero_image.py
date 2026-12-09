@@ -5,27 +5,26 @@ House style (see HERO_ROADMAP.md): black-and-white pencil sketch, hand-drawn,
 wide format, white/off-white background, Tommy the Abyssinian cat observing,
 one subtle localized color halo (teal or amber). Pass the full prompt in.
 
-Backends, ONE entry point:
-  --backend auto   (default)  H3 in comfy-lab first; if that is down and the
-                              internet is up, Imagen (metered); if offline, Flux.
-  --backend h3                MiniMax H3 T2V → mid-frame (comfy-lab). Preferred local.
+Backends, ONE entry point (Subscription-First as of 2026-12-09):
+  --backend auto   (default)  $0 `agy` (AI Ultra subscription) first, then H3
+                              in comfy-lab, then remote Flux. Metered APIs are
+                              refused unless `--allow-metered` is passed.
+  --backend agy               $0 AI Ultra subscription via `agy` -> `image-generator`.
+  --backend h3                MiniMax H3 T2V → mid-frame (comfy-lab).
   --backend remote            Force Flux on the render host. Exits 1 rather than spending.
   --backend local             Flux.1-dev on THIS box. Outage path.
-  --backend imagen            Metered Google API. Deliberate opt-in.
+  --backend imagen            Metered Google Developer API (`gemini-nano-banana-3`).
 
-Usage:
-  # metered (the only working path today) — note the cli-venv python:
-  ~/.sanctum/cli-venv/bin/python tools/gen_hero_image.py --backend imagen \
-      --prompt "..." --out src/content/docs/operations/images/hero-x.png
-  # free, once the Flux weights are restored on the render host:
-  python3 tools/gen_hero_image.py --backend remote --prompt "..." --out ...
+YES, THE AI ULTRA SUBSCRIPTION NOW PAYS FOR THIS VIA `agy` (updated 2026-12-09):
+While `cloudcode-pa` text endpoints (`:6543`) reject raw image model IDs (probed
+2026-07-25 below), the Antigravity CLI (`~/.local/bin/agy`) ships a built-in
+`image-generator` subagent whose `generate_image` tool runs directly on the AI
+Ultra subscription at $0.00 AND accepts local `ImagePaths` for wireframe and
+reference conditioning. `tools/banana_studio.py` drives that headless `agy`
+path with in-session multimodal `read_file` Vision QA and auto-cleans the
+ephemeral helper conversation afterwards (`agy conversations clean -y`).
 
-The default is local so nobody accidentally spends on the API. If the local
-env is missing we FAIL LOUDLY rather than silently falling back to the paid
-path — that no-surprise-charge rule is the whole point of going local.
-
-NO, THE AI ULTRA SUBSCRIPTION CANNOT PAY FOR THIS (probed 2026-07-25 — do not
-re-litigate this every time a Cloud bill lands). Google runs two unrelated
+Historical 2026-07-25 probe note on raw `cloudcode-pa` OAuth tokens: Google runs two unrelated
 ledgers: Ultra ($249/mo, Google Play) covers the Gemini *app*; the developer API
 bills a Cloud project. Measured, not assumed:
   * Code Assist OAuth — the path :6543 uses, which DOES run on the Ultra
@@ -464,6 +463,33 @@ def _budget_gate() -> None:
         pass  # fail open
 
 
+def gen_agy(a) -> None:
+    """Render at $0.00 on AI Ultra subscription via `banana_studio.py --backend agy`."""
+    studio = pathlib.Path(__file__).with_name("banana_studio.py")
+    if not studio.exists():
+        raise SystemExit(f"missing {studio}")
+    cmd = [
+        sys.executable,
+        str(studio),
+        "render",
+        "--backend",
+        "agy",
+        "--preset",
+        "sanctum-hero",
+        "--aspect",
+        a.aspect,
+        "--prompt",
+        a.prompt,
+        "--out",
+        a.out,
+    ]
+    if getattr(a, "dry_run", False):
+        cmd.append("--dry-run")
+    rc = subprocess.call(cmd)
+    if rc != 0:
+        raise SystemExit(rc)
+
+
 def gen_h3(a) -> None:
     """MiniMax H3 T2V in comfy-lab → harvest a still. Free, local, video-first."""
     script = pathlib.Path.home() / "Projects/comfy-lab/scripts/gen-hero-h3.py"
@@ -593,13 +619,16 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--aspect", default="16:9", choices=list(ASPECT_DIMS))
     ap.add_argument("--backend", default="auto",
-                    choices=["auto", "grok", "h3", "remote", "local", "imagen"],
-                    help="auto=grok then H3 then Imagen (online) or Flux (offline); "
-                         "grok=xAI grok-2-image (metered api.x.ai key); "
+                    choices=["auto", "agy", "grok", "h3", "remote", "local", "imagen"],
+                    help="auto=$0 agy Ultra sub first, then H3, then remote Flux (metered Imagen only with --allow-metered); "
+                         "agy=$0 AI Ultra subscription via Antigravity CLI image-generator; "
+                         "grok=xAI grok-2-image (metered); "
                          "h3=MiniMax H3 T2V→frame (comfy-lab); "
                          "remote=force Flux on the render host; "
                          "local=Flux HERE (needs --force-local); "
-                         "imagen=Google (paid)")
+                         "imagen=Google Developer API (metered)")
+    ap.add_argument("--allow-metered", action="store_true",
+                    help="permit `auto` to fall back to metered APIs if $0 subscription/local paths are unavailable")
     ap.add_argument("--force-local", action="store_true",
                     help="permit --backend local on a host that is not the render "
                          "host — see the RENDER_HOST note before using this")
@@ -637,6 +666,10 @@ def main() -> None:
     if a.wizard:
         a.prompt = a.prompt.rstrip(". ") + WIZARD_CAMEO
 
+    if a.backend == "agy":
+        gen_agy(a)
+        return
+
     if a.backend == "grok":
         gen_grok(a)
         return
@@ -666,16 +699,16 @@ def main() -> None:
         gen_local(a)
         return
 
-    # auto: grok (xAI) FIRST — fast, and it's the model the haus already keys.
-    # Then H3, then Imagen if online, Flux only when offline.
+    # auto: Subscription-First ($0 `agy` Ultra sub FIRST, then $0 local H3/Flux;
+    # metered APIs ONLY when --allow-metered is explicitly passed).
     if a.backend == "auto":
         try:
-            gen_grok(a)
+            gen_agy(a)
             return
         except SystemExit as e:
-            print(f"[render] grok unavailable: {e}", file=sys.stderr)
+            print(f"[render] $0 agy unavailable: {e}", file=sys.stderr)
         except Exception as e:
-            print(f"[render] grok failed: {e}", file=sys.stderr)
+            print(f"[render] $0 agy failed: {e}", file=sys.stderr)
         try:
             gen_h3(a)
             return
@@ -684,11 +717,7 @@ def main() -> None:
         except Exception as e:
             print(f"[render] H3 failed: {e}", file=sys.stderr)
         offline = not _internet_up()
-        if not offline:
-            gen_imagen(a)
-            return
-        print("[render] no internet — Flux is the offline path", file=sys.stderr)
-        if _is_render_host():
+        if offline and _is_render_host():
             gen_local(a)
             return
 
@@ -718,6 +747,13 @@ def main() -> None:
             f"  Online, this would have used Imagen and cost ~$0.134."
         )
 
+    if not a.allow_metered and os.environ.get("BANANA_ALLOW_METERED") != "1":
+        sys.exit(
+            f"BLOCKED BY SUBSCRIPTION-FIRST DOCTRINE: all $0 paths failed ({detail}), "
+            "and `--allow-metered` was not passed.\n"
+            "  • Fix `agy` login (`agy` -> Google OAuth) for $0 AI Ultra rendering, or\n"
+            "  • Pass `--allow-metered` (or `--backend imagen`) to spend deliberately."
+        )
     if a.dry_run:
         sys.exit(f"dry-run: would have fallen back to Imagen ({detail})")
     print(f"[render] falling back to Imagen (METERED) — {detail}", file=sys.stderr)

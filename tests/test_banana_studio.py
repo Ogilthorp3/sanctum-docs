@@ -109,7 +109,7 @@ def test_collision_detector_rejects_overlapping_boxes():
         ])
 
 
-def test_dry_run_never_calls_network(tmp_path):
+def test_dry_run_never_calls_network_and_defaults_to_zero_dollar_agy(tmp_path):
     out = tmp_path / "out.png"
     r = subprocess.run(
         [sys.executable, str(TOOL), "render", "--dry-run", "--prompt", "test", "--out", str(out)],
@@ -118,5 +118,54 @@ def test_dry_run_never_calls_network(tmp_path):
         check=True,
     )
     assert "dry-run:" in r.stdout
-    assert "gemini-nano-banana-3" in r.stdout
+    assert "backend=agy" in r.stdout
+    assert "est_usd=$0.0000" in r.stdout
+    assert not out.exists()
+
+
+def test_parse_agy_json_output_prefers_structured_output_when_response_empty():
+    """Multi-turn `agy --json-schema` puts the finish payload in `structured_output` with empty `response`."""
+    bs = _load_module()
+    sample = (
+        '{"conversation_id":"conv-123","status":"SUCCESS","response":"",'
+        '"structured_output":{"artifact_path":"/tmp/a.jpg","subagent_id":"sub-456",'
+        '"qa":{"passed":true,"overlap_free":true,"spelling_exact":true,"dyslexia_friendly":true,"palette_compliant":true,"issues":[]}}}'
+    )
+    cid, data = bs._parse_agy_json_output(sample)
+    assert cid == "conv-123"
+    assert data["artifact_path"] == "/tmp/a.jpg"
+    assert data["qa"]["passed"] is True
+
+
+def test_parse_agy_json_recovers_from_brain_transcript_when_finish_omitted(tmp_path):
+    """If the coordinator writes JSON in transcript content instead of calling `finish`, recover deterministically."""
+    bs = _load_module()
+    cdir = tmp_path / "conv-abc"
+    logs = cdir / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    img = cdir / "render_123.jpg"
+    img.write_bytes(b"fake-jpg")
+    (logs / "transcript.jsonl").write_text(
+        '{"step_index":1,"content":"{\\"artifact_path\\": \\"' + str(img) + '\\", \\"subagent_id\\": \\"sub-9\\", \\"qa\\": {\\"passed\\": true}}"}\n',
+        encoding="utf-8",
+    )
+    sample = '{"conversation_id":"conv-abc","status":"SUCCESS","response":""}'
+    cid, data = bs._parse_agy_json_output(sample, brain_root=tmp_path)
+    assert cid == "conv-abc"
+    assert data["artifact_path"] == str(img)
+    assert data["subagent_id"] == "sub-9"
+
+
+def test_metered_api_backend_blocked_without_allow_metered(tmp_path):
+    """Subscription-first doctrine: --backend api must refuse to run without --allow-metered."""
+    out = tmp_path / "out.png"
+    env = {k: v for k, v in __import__("os").environ.items() if k != "BANANA_ALLOW_METERED"}
+    r = subprocess.run(
+        [sys.executable, str(TOOL), "render", "--backend", "api", "--prompt", "test", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert r.returncode != 0
+    assert "SUBSCRIPTION-FIRST DOCTRINE" in (r.stderr + r.stdout)
     assert not out.exists()
