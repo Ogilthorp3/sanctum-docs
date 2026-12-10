@@ -420,6 +420,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-09 — Proving the Constitution in Lean 4', slug: 'operations/2026-12-09-proving-the-constitution-in-lean-4' },
 								{ label: '2026-12-09 — Fable to Carbon, and the Self-Healing iMessage Sentinel', slug: 'operations/2026-12-09-fable-to-carbon-and-the-self-healing-imessage-bridge' },
 								{ label: '2026-12-09 — The Calendar That Opens the Evening', slug: 'operations/2026-12-09-the-calendar-that-opens-the-evening' },
 								{ label: '2026-12-09 — Two Signed Bridges, Zero Python Grants', slug: 'operations/2026-12-09-two-signed-bridges-zero-python-grants' },
