@@ -420,6 +420,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-10 — Fifty Theorems Across Every Layer', slug: 'operations/2026-12-10-fifty-theorems-across-every-layer' },
 								{ label: '2026-12-10 — Thirty Green Gates and Half the Tokens', slug: 'operations/2026-12-10-thirty-green-gates-and-half-the-tokens' },
 								{ label: '2026-12-09 — Proving the Constitution in Lean 4', slug: 'operations/2026-12-09-proving-the-constitution-in-lean-4' },
 								{ label: '2026-12-09 — Fable to Carbon, and the Self-Healing iMessage Sentinel', slug: 'operations/2026-12-09-fable-to-carbon-and-the-self-healing-imessage-bridge' },
