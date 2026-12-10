@@ -208,6 +208,38 @@ The ledger keeps seven days, 2,016 rows, root-owned and replaced atomically. The
 
 "Held" is the engine's belief, its blocked flag, not a fresh read of the Firewalla. The closed-loop contract above is what makes that belief worth writing down. Yoda reads the summary over the chalet's screen lane with `curfews` and says it as a fixed sentence: the curfews held, so many checks since a given hour, every due curfew enforced, or which ones were not ([Satellite Runtime](/architecture/satellite-runtime/)).
 
+## Releases take only screen-time's own rules (2026-12-09)
+
+Until 2026-12-09 a release deleted every rule that named the device. That covered `/unrules` at wake and `/unpause` at the end of a pause. A DNS block a parent had made by hand in the Firewalla app, or one the app made from an alarm, disappeared the next morning along with the curfew. Now one ownership rule is shared by the hub's Rust bridge, the chalet's Node bridge, the engine and the hub's dnsmasq heal:
+
+| The rule on the box | Released? |
+|---|---|
+| Stamped `sanctum_owner: "screen-time"`, still scoped to exactly this device | Yes |
+| Unstamped, every field one the bridge sends or one the box adds by itself, made before 2026-12-17 00:00 EST | Yes: these are the rules from before the stamp |
+| Scoped to a group, a network or several devices | No |
+| Made from an alarm, or carrying a field the bridge never sends | No |
+| Unstamped and made after the cutoff | No |
+
+- Every rule the bridge creates now carries the stamp.
+- A release answers with `kept` (each kept rule and the reason).
+- `GET /policies?mac=` marks each candidate rule `bridge_owned: true` or `false`.
+- `/unpause` says `heldByKeptRule` when only a kept rule still blocks the device. The engine then treats the device as released by screen-time and leaves the parent's block alone.
+- `SANCTUM_FW_UNSTAMPED_CUTOFF` moves the cutoff, and `0` never releases an unstamped rule.
+
+The first deploy (sanctum-rs #53, 23:27) missed one thing the box does. The box fills in `dnsmasq_only: false` on a device pause, a field the bridge never sends. Right after the deploy, the bridge answered `bridge_owned: false` for all 15 curfew pauses. The 07:00 release would have kept every device blocked while reporting success. A read-only scan of all 626 rules on the box found that field on all 38 device blocks, always false, and no other surprise. The fix (#54, live at 23:47) counts it as box bookkeeping and keeps a device block set to DNS-only. After it, all 15 pauses and all 495 DNS blocks on the curfewed devices read `bridge_owned: true`. Both switches went through the bridge's deploy lane: two canaries checked against the live export, a proven restart, and automatic rollback.
+
+To check it, read the rules for one device. The token goes through stdin, never through a command line:
+
+```bash
+printf 'Authorization: Bearer %s\n' "$(cat ~/.sanctum/secrets/firewalla-bridge-token)" |
+  curl -s -H @- "http://127.0.0.1:1984/policies?mac=$MAC" |
+  jq -c '.policies[] | {pid, type, action, bridge_owned}'
+```
+
+<Aside type="caution">
+Known limits. `/unpause` still resets the device's ACL. A disabled hand-made rule that the box re-enabled stays enabled. An unstamped hand-made rule made before the cutoff, with exactly the bridge's fields, cannot be told apart from screen-time's. The hub's dnsmasq heal still sees only the older `_block` conf format, while current firmware writes `$policy_N`; the box held 0 orphan confs on 2026-12-09.
+</Aside>
+
 ## Rollback
 
 Layer by layer. Each step is reversible in one command.
