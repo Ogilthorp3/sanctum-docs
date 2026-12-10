@@ -35,8 +35,8 @@ The second night (April 17), same five MACs, same silent pass. The parents notic
 
 Debugging the incident surfaced a second trap that amplified the confusion:
 
-<Aside type="caution" title="Firewalla ACL semantics are inverted">
-`policy.acl: false` means the device is **blocked** (ACL enforced, traffic dropped). `policy.acl: true` means the device is **allowed** (no ACL restriction). This is opposite to the "ACL = rule enforced = blocked" intuition most people start with. The pause endpoint literally runs `sendSet("policy", { acl: false }, mac)`. Read the bridge code before you write the runbook.
+<Aside type="caution" title="Firewalla ACL semantics (corrected 2026-12-10)">
+This box first said `policy.acl: false` blocks a device. The box's code says the opposite. `Host.acl(false)` adds the MAC to `acl_off_set`, and the drop chains (`FW_DROP`, `FW_SEC_DROP`, `FW_TLS_DROP`, isolation) return early for that set (`control/iptables_common.sh`). So `acl: false` **exempts** a device, and `acl: true` is normal. Today a pause is a `{type: mac, action: block}` rule, and no bridge writes `acl`. Read the box's code before you write the runbook.
 </Aside>
 
 Combined effect: while diagnosing live, the first pass of verification **reported the wrong conclusion** — said devices were blocked when they were passing. Which is how we ended up telling the parent "RED tout est bloqué" when the opposite was true. (The parent, to their credit, asked "es-tu certain que ya plus rien qui passe?" and the cross-check caught it.)
@@ -76,6 +76,8 @@ async def _block_mac(session, mac, reason="curfew"):
 
 Same shape for `_unblock_mac` — asserts `acl == True` after the call, retries on drift, escalates to `UNBLOCK ESCALATION` on failure.
 
+That was the April code. The check now reads the bridge's `blocked` field, derived from the device's `{type: mac, action: block}` rules (`_host_blocked` in `screen_time.py`). `acl` is only a fallback for an old bridge. A sleeping device missing from the box's inventory reads as unknown, never as unblocked.
+
 ### Why "closed-loop" and not just "check the response"
 
 The bridge's `success` field is a partial signal. The Firewalla SDK can accept the command, return `success: true`, and still not propagate the change to the enforcement tier (happened to us with the metallib-stalled SDK state). The only authoritative signal is re-reading the target's policy on the Firewalla itself. **If the observed state doesn't match the intended state, the action didn't happen, regardless of what any intermediary said.**
@@ -88,9 +90,9 @@ The new enforcement path emits exactly four terminal states per MAC, and nothing
 
 | Log line | Meaning | Action |
 |---|---|---|
-| `BLOCKED <mac> — <reason>` | Success: bridge said `success: true` AND `policy.acl == false` confirmed | None — working |
+| `BLOCKED <mac> — <reason>` | Success: bridge said `success: true` AND the re-read says `blocked` | None — working |
 | `BLOCK FAILED <mac> — <reason>: bridge returned <dict>` | Bridge said failure explicitly | Dispatch to Living Force queue; surface the bridge dict |
-| `BLOCK DRIFT <mac> — <reason>: bridge ok but acl stayed true; retrying once` | Bridge succeeded but state didn't change | Self-retry fires immediately |
+| `BLOCK DRIFT <mac> — <reason>: bridge ok but box shows not-blocked; retrying once` | Bridge succeeded but state didn't change | Self-retry fires immediately |
 | `BLOCK ESCALATION <mac> — <reason>: retry did not stick; Firewalla drift` | Retry failed too | Operator attention — Firewalla SDK may need a bridge restart |
 
 Unblock has mirror lines (`UNBLOCKED`, `UNBLOCK FAILED`, `UNBLOCK DRIFT`, `UNBLOCK ESCALATION`).
@@ -100,15 +102,15 @@ Unblock has mirror lines (`UNBLOCKED`, `UNBLOCK FAILED`, `UNBLOCK DRIFT`, `UNBLO
 `tests/test-screen-time-enforcement.sh` exercises the full closed-loop in under 30 seconds:
 
 - Endpoint + bridge token reachability
-- `/screen/block` → observe `acl=False` on the bridge
+- `/screen/block` → read `acl` on the bridge
 - Log assertions: `BLOCKED` present, no `FAIL`/`DRIFT`/`ESCALATION`
-- `/screen/unblock` → observe `acl=True` restored
+- `/screen/unblock` → read `acl` again
 - 12h auto-override cleanup (the override `/screen/unblock` creates would otherwise suppress the next curfew)
 - Nintendo's standalone 22:30 schedule (moved out of `shared_devices` so it doesn't inherit the child's phone curfew)
 - God Mode parent-override path for both consoles
 - Self-cleaning final state
 
-Currently **18 pass / 0 fail**. Any regression to truthy-check silent-success will fail L3 ("no FAIL/DRIFT/ESCALATION") loudly.
+A regression to truthy-check silent-success fails L3 ("no FAIL/DRIFT/ESCALATION") loudly. The two `acl` steps predate the block-rule pause: no bridge writes `acl` now, so they no longer prove a block. The gate drives a real device and is not in the hub's suite. Moving those steps to `blocked` is open.
 
 ## God Mode — the parent override
 
@@ -210,7 +212,7 @@ The ledger keeps seven days, 2,016 rows, root-owned and replaced atomically. The
 
 ## Releases take only screen-time's own rules (2026-12-09)
 
-Until 2026-12-09 a release deleted every rule that named the device. That covered `/unrules` at wake and `/unpause` at the end of a pause. A DNS block a parent had made by hand in the Firewalla app, or one the app made from an alarm, disappeared the next morning along with the curfew. Now one ownership rule is shared by the hub's Rust bridge, the chalet's Node bridge, the engine and the hub's dnsmasq heal:
+Until 2026-12-09 a release deleted every rule that named the device. That covered `/unrules` at wake and `/unpause` at the end of a pause. A DNS block a parent had made by hand in the Firewalla app, or one the app made from an alarm, disappeared the next morning along with the curfew. Now one ownership rule is shared by the hub's Rust bridge, the engine and the hub's dnsmasq heal. The Node bridge has the same rule in the repository, but the chalet still runs an older copy (see [the chalet's Node bridge](#the-chalets-node-bridge)):
 
 | The rule on the box | Released? |
 |---|---|
@@ -233,11 +235,25 @@ To check it, read the rules for one device. The token goes through stdin, never 
 ```bash
 printf 'Authorization: Bearer %s\n' "$(cat ~/.sanctum/secrets/firewalla-bridge-token)" |
   curl -s -H @- "http://127.0.0.1:1984/policies?mac=$MAC" |
-  jq -c '.policies[] | {pid, type, action, bridge_owned}'
+  jq -c '.policies[] | {pid, type, action, bridge_owned, restores_disabled}'
 ```
 
+## What a curfew switched on, a release switches back off (2026-12-10)
+
+Three leftovers of the first pass, fixed in the hub's bridge (sanctum-rs #55, live at 17:57 through the deploy lane), the Node bridge's code and the hub's dnsmasq heal:
+
+- **`/unpause` no longer writes the device's host policy.** It set `{acl: true, family: 0}` at every release, a reset from when a pause was an `acl` flip, and it turned off Family Protect a parent had set by hand. On the hub's box, 108 of 313 device policies carried exactly that write. `aclResult` is now `{skipped: true, reason}`.
+- **A rule the box switched on goes back off.** Asked for a rule that exists but is disabled, the box enables it and answers `updated: true`. It ignores the stamp, so a parent's switched-off rule counts as a twin. The release kept it (no stamp) and left it enabled, so the device stayed blocked after the curfew. The bridge now remembers each rule the box switches on, across restarts. At the release a parent's rule goes back to disabled, never deleted, and screen-time's own is deleted as before. Replies list each one in `restoredDisabled` (`disabled`, `released`, `already-disabled`, `gone`, `changed` or `error`), and an `error` fails the unpause. `GET /policies?mac=` marks such a rule `restores_disabled: true`. A disabled device block no longer counts as blocking.
+- **The dnsmasq heal reads the current `$policy_N` confs** as well as the older `_block` ones. It deletes one only when no rule backs it and its body is a pure block.
+
+A census on 2026-12-10 found no switched-on rule on a screen-time device, so the fix changed nothing on the box that day.
+
+## The chalet's Node bridge
+
+The repository's Node bridge carries both passes, and its contract tests run the Rust bridge's scenarios. The chalet does not run it yet. Its bridge is a separate file that the fleet sync does not ship. The running copy dates from July, plus one route added by hand in October that the repository also has. Until that file has an install lane, a release at the chalet still deletes every rule that names the device.
+
 <Aside type="caution">
-Known limits. `/unpause` still resets the device's ACL. A disabled hand-made rule that the box re-enabled stays enabled. An unstamped hand-made rule made before the cutoff, with exactly the bridge's fields, cannot be told apart from screen-time's. The hub's dnsmasq heal still sees only the older `_block` conf format, while current firmware writes `$policy_N`; the box held 0 orphan confs on 2026-12-09.
+Known limits. An unstamped hand-made rule made before the cutoff, with exactly the bridge's fields, cannot be told apart from screen-time's. A switched-on rule that a parent turns off and on again during the curfew is switched off at the release.
 </Aside>
 
 ## Rollback
