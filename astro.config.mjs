@@ -47,7 +47,7 @@ export default defineConfig({
 					attrs: {
 						rel: 'alternate',
 						type: 'application/rss+xml',
-						title: 'Le Sanctum — Field Notes',
+						title: 'Le Sanctum: Field Notes',
 						href: '/rss.xml',
 					},
 				},
@@ -83,7 +83,7 @@ export default defineConfig({
 					tag: 'meta',
 					attrs: {
 						property: 'og:image:alt',
-						content: 'Le Sanctum — Your haus, wittily managed.',
+						content: 'Le Sanctum: Your haus, wittily managed.',
 					},
 				},
 				{
