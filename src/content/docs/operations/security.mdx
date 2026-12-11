@@ -20,7 +20,7 @@ Sanctum uses seven layers of security, because if action movies have taught us a
 1. **Network isolation** — VM has no internet access (host-only networking)
 2. **Firewall** — pf rules on LAN interface block unauthorized port access
 3. **SSH hardening** — Key-only auth, no root login, AllowUsers restriction
-4. **Encrypted secrets** — SOPS+age on VM, macOS Keychain on Mac (FileVault disabled — see below)
+4. **Encrypted secrets** — Post-quantum `SOPS` + `age1pq1` (`ML-KEM-768 + X25519`) across Git-tracked and VM secret stores, macOS Keychain on Mac, and encrypted `SanctumVault` APFS cold storage (FileVault disabled on stationary Minis — see below)
 5. **Automatic rotation** — Daily age-check, auto-rotate where the API allows
 6. **Service binding** — Services bound to specific interfaces (not 0.0.0.0)
 7. **PII anonymization** — Personal data scrubbed from all external LLM requests
@@ -53,7 +53,7 @@ Every stationary Mac, satellite node, and isolated VM runs a hardened SSH floor:
 - Key-only authentication (no passwords)
 - No root login
 - AllowUsers restriction
-- Fail-closed post-quantum key exchange (`mlkem768x25519-sha256`) across hub, satellite, and VM
+- Fail-closed post-quantum key exchange (`mlkem768x25519-sha256` and `sntrup761x25519-sha512@openssh.com`, zero classical `Host *` fallback) across hub, laptop, satellite, routers, Home Assistant appliance, and isolated VM
 
 Yes, post-quantum key exchange — even for a VM that can't access the internet. Because when the quantum computers arrive, they'll find every internal and cross-site door already bolted from the inside.
 
@@ -69,9 +69,9 @@ This means a compromised VM can't phone haus, can't exfiltrate data, can't join 
 |----------|---------|
 | macOS Keychain | Runtime token access |
 | 1Password | Backup copies of all secrets |
-| VM SOPS (age) & encrypted `SanctumVault` | Encrypted secrets for VM services and cold-stored Root CA private keys |
+| VM & Git SOPS (`age1pq1`) + encrypted `SanctumVault` | Post-quantum `ML-KEM-768 + X25519` encrypted secrets and cold-stored Root CA private keys |
 
-Secrets are **never** stored in config files, git repos, or environment variables on disk. Root CA private keys never reside in plaintext on active runtime filesystems — once leaf certificates are minted, CA keys live solely inside SOPS+age cold storage or the encrypted `SanctumVault` volume. Runtime HTTP probes pass bearer headers over standard input (`-H @-` via `sanctum_pq_curl`), backed by a monotonic CI ratchet so credentials never appear in a local `ps` listing.
+Secrets are **never** stored in config files, git repos, or environment variables on disk. Every SOPS store is encrypted exclusively to a post-quantum `age1pq1` (`ML-KEM-768 + X25519`) recipient with zero classical `age1` recipient stanzas remaining. Root CA private keys never reside in plaintext on active runtime filesystems — once leaf certificates are minted, CA keys live solely inside post-quantum SOPS cold storage or the encrypted `SanctumVault` volume. Runtime HTTP probes and Keychain writers pass credentials strictly over standard input (`-H @-` via `sanctum_pq_curl` and `security -i`), backed by a monotonic CI ratchet (`1` documented oversized-JSON exception left across the entire config repo) so credentials never appear in a local `ps` listing.
 
 <Aside type="danger">
 If you find a secret in a git repo, something has gone wrong. Rotate it immediately, then figure out how it got there, then have a quiet word with whoever committed it. Possibly yourself. Especially yourself.
@@ -197,7 +197,7 @@ Mathematical breakthroughs rarely wait for industry migration schedules. Sanctum
 | Scenario | Threat | Sanctum Defense |
 |---|---|---|
 | **S1 — RSA broken** | Shor / factoring breakthrough | **Zero RSA anywhere** — all active certificates are ECDSA (`P-256` / `P-384`) or `ML-DSA-65`; `sanctum haus` mints ECDSA `P-384` (365-day leaves). |
-| **S2 — ECC broken** | Discrete-log breakthrough (P-256 / Curve25519) | Strict `hybrid-only` **`X25519MLKEM768`** TLS 1.3 (`rustls-post-quantum` + `aws-lc-rs`, classical-only handshakes refused) on `:1111` and `:4078`, hybrid **`X25519MLKEM768`** on `:4040`, `:8008`, `:1337`, TLS 1.3 minimum enforced at the Cloudflare public edge and satellite `:6502` mTLS brain; fail-closed **`mlkem768x25519-sha256`** SSH KEX + hybrid **`ssh-mldsa44-ed25519`** auth; Tailnet perimeter guard in front of WebAuthn. |
+| **S2 — ECC broken** | Discrete-log breakthrough (P-256 / Curve25519) | Strict **`SANCTUM_TLS_KX=hybrid-only`** **`X25519MLKEM768`** TLS 1.3 (`rustls` + `aws-lc-rs`, classical-only handshakes refused at TCP/TLS accept) across **all five Sanctum TLS listeners** (`:1111`, `:4078`, `:4040`, `:1337`, and satellite `:6502`), post-quantum-only Cloudflare QUIC origin tunnel (`TUNNEL_POST_QUANTUM=true`) + TLS 1.3 edge floor, post-quantum **`age1pq1`** (`ML-KEM-768 + X25519`) SOPS secret stores at rest, hybrid WireGuard across every Tailscale 1.106+ node, and zero-fallback **`mlkem768x25519-sha256` / `sntrup761x25519-sha512@openssh.com`** SSH KEX + hybrid **`ssh-mldsa44-ed25519`** auth. |
 | **S3 — Lattices broken** | Structural break of ML-KEM / ML-DSA | Hybrid combiners retain full classical + symmetric security; **NIST FIPS 205 `SLH-DSA-SHA2-128s`** stateless hash-based composite signatures in `sanctum-vault` (`ed25519+slh-dsa-sha2-128s`) and the `sanctum-cli` mesh signer (`CompositeSlhDsaEd25519Signer`). |
 | **S4 — Crypto Apocalypse** | Simultaneous RSA + ECC + Lattice collapse | Pure symmetric & information-theoretic layers: **`sanctum-pq-terminator --psk-file`** (256-bit out-of-band PSK `AES-256-GCM` + `HMAC-SHA256` outer tunnel), **`sanctum-vault-armor` v2** (information-theoretic `GF(256)` Shamir symmetric witness layer alongside TOPRF + ML-KEM-768), **`sanctum-vault` `X-Wing-S4-v2`** triple-family combiner + `RecoveryContainerV2` (independent per-recipient KEKs + offline 256-bit device mix key), and AES-256-GCM + Argon2id backups. |
 
