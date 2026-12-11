@@ -49,13 +49,13 @@ Three LaunchAgents, one doctrine: **scan and notify daily, auto-rotate only wher
 
 ## SSH Hardening
 
-Both Mac and VM have hardened SSH configs:
+Every stationary Mac, satellite node, and isolated VM runs a hardened SSH floor:
 - Key-only authentication (no passwords)
 - No root login
 - AllowUsers restriction
-- Post-quantum key exchange (on VM)
+- Fail-closed post-quantum key exchange (`mlkem768x25519-sha256`) across hub, satellite, and VM
 
-Yes, post-quantum key exchange. For a VM that can't access the internet. Because when the quantum computers arrive, they'll find this particular door already bolted from the inside.
+Yes, post-quantum key exchange — even for a VM that can't access the internet. Because when the quantum computers arrive, they'll find every internal and cross-site door already bolted from the inside.
 
 ## VM Isolation
 
@@ -69,9 +69,9 @@ This means a compromised VM can't phone haus, can't exfiltrate data, can't join 
 |----------|---------|
 | macOS Keychain | Runtime token access |
 | 1Password | Backup copies of all secrets |
-| VM SOPS (age) | Encrypted secrets for VM services |
+| VM SOPS (age) & encrypted `SanctumVault` | Encrypted secrets for VM services and cold-stored Root CA private keys |
 
-Secrets are **never** stored in config files, git repos, or environment variables on disk.
+Secrets are **never** stored in config files, git repos, or environment variables on disk. Root CA private keys never reside in plaintext on active runtime filesystems — once leaf certificates are minted, CA keys live solely inside SOPS+age cold storage or the encrypted `SanctumVault` volume. Runtime HTTP probes pass bearer headers over standard input (`-H @-` via `sanctum_pq_curl`), backed by a monotonic CI ratchet so credentials never appear in a local `ps` listing.
 
 <Aside type="danger">
 If you find a secret in a git repo, something has gone wrong. Rotate it immediately, then figure out how it got there, then have a quiet word with whoever committed it. Possibly yourself. Especially yourself.
@@ -79,29 +79,26 @@ If you find a secret in a git repo, something has gone wrong. Rotate it immediat
 
 ## FileVault — Deliberately Disabled
 
-FileVault is off on the Mac Mini. This was a council decision, not an oversight.
-
-The Jedi Council convened on 2026-03-29 to evaluate whether full-disk encryption made sense for a stationary home server. The verdict was unanimous: **availability beats encryption for a device that never leaves the haus.**
+FileVault is off on both stationary Mac Minis (hub and chalet satellite), while remaining **enabled on every mobile laptop**. This was a unanimous 2026-03-29 Jedi Council decision: **availability beats boot-disk encryption for a headless node that never leaves a locked site — provided crown-jewel archives live inside a post-boot encrypted volume.**
 
 ### Why It Is Off
 
-FileVault protects against one threat: someone physically stealing the Mini or pulling its SSD. It creates a different problem: every power outage turns the Mini into a very expensive paperweight until someone walks over and types a password. The pre-boot screen runs before the network stack exists — no remote unlock, no VPN trick. The whole haus automation stack goes dark while the disk sits encrypted and useless.
+FileVault protects against physical theft of the Mini, at the cost of turning every blackout into an outage until someone types a password at the pre-boot screen (before the network stack exists). The whole haus stack would sit dark behind an unanswered prompt.
 
 The council reasoning:
 
-- **Windu (Security):** A deaf security agent is worse than an unencrypted disk. Mac down means Signal alerts stop and Alarmo goes blind — a powered-off security system has more attack surface than an unencrypted SSD behind Firewalla.
-- **Qui-Gon (Infrastructure):** The Mini is the backbone of 30+ services across two nodes. FileVault turned a recoverable event (power restored) into a manual one (drive to the haus, type a password).
-- **Yoda (Grand Master):** The Force flows through availability, not through encryption of a stationary box.
+- **Windu (Security):** A deaf security agent is worse than an unencrypted boot disk. Mac down means Signal alerts stop and Alarmo goes blind.
+- **Qui-Gon (Infrastructure):** Two headless Minis anchor 30+ services. FileVault turned power restoration into a physical site visit.
+- **Yoda (Grand Master):** The Force flows through availability, not through pre-boot encryption of a stationary box.
 
 ### Compensating Controls
 
-FileVault is one layer of seven. Removing it shifts weight to the others:
-
-1. **Physical security** — Locked haus, behind Firewalla, on a private LAN segment.
-2. **Secret rotation** — Daily age-check + auto-rotation where the API allows ([details](/operations/secret-rotation/)). Physical compromise has a bounded blast radius.
-3. **1Password backup** — All secrets have copies off-disk.
-4. **UPS** — Handles short blips. FileVault removal handles the extended-outage case where nobody is home to type a password.
-5. **Bootstrap LaunchDaemons** — `com.sanctum.vm-autostart` + `com.sanctum.bootstrap` start every service at boot, no GUI login. The VM runs on Lima/`vz`. Touch ID preserved.
+1. **Physical security** — Locked sites, monitored perimeters, behind Firewalla on private VLANs.
+2. **Encrypted `SanctumVault` APFS volume** — Sensitive archives and cold-stored keys sit inside an encrypted APFS container unlocked post-boot by [Vault Armor](/architecture/vault-armor/) (`TOPRF + ML-KEM-768 + GF(256)` Shamir witness), never in plaintext on the root volume.
+3. **Secret rotation** — Daily age-check + auto-rotation where the API allows ([details](/operations/secret-rotation/)).
+4. **1Password backup** — Off-disk copies of all secrets.
+5. **UPS** — Rides out short blips; FileVault removal handles extended outages when nobody is on site.
+6. **Bootstrap LaunchDaemons** — `com.sanctum.vm-autostart` + `com.sanctum.bootstrap` start every service at boot (Lima/`vz`, Touch ID preserved).
 
 <Aside type="note">
 If you are a security auditor and your eye is twitching: the Mini sits behind a Firewalla Purple on a VLAN with no port forwarding, in a locked haus, in a city where the leading threat model is a squirrel on a power line. The squirrel won.
@@ -200,7 +197,7 @@ Mathematical breakthroughs rarely wait for industry migration schedules. Sanctum
 | Scenario | Threat | Sanctum Defense |
 |---|---|---|
 | **S1 — RSA broken** | Shor / factoring breakthrough | **Zero RSA anywhere** — all active certificates are ECDSA (`P-256` / `P-384`) or `ML-DSA-65`; `sanctum haus` mints ECDSA `P-384` (365-day leaves). |
-| **S2 — ECC broken** | Discrete-log breakthrough (P-256 / Curve25519) | Hybrid **`X25519MLKEM768`** TLS 1.3 (`rustls-post-quantum` + `aws-lc-rs`) on `:1111`, `:4040`, `:1337`; fail-closed **`mlkem768x25519-sha256`** SSH KEX + hybrid **`ssh-mldsa44-ed25519`** auth; Tailnet perimeter guard in front of WebAuthn. |
+| **S2 — ECC broken** | Discrete-log breakthrough (P-256 / Curve25519) | Strict `hybrid-only` **`X25519MLKEM768`** TLS 1.3 (`rustls-post-quantum` + `aws-lc-rs`, classical-only handshakes refused) on `:1111` and `:4078`, hybrid **`X25519MLKEM768`** on `:4040`, `:8008`, `:1337`, TLS 1.3 minimum enforced at the Cloudflare public edge and satellite `:6502` mTLS brain; fail-closed **`mlkem768x25519-sha256`** SSH KEX + hybrid **`ssh-mldsa44-ed25519`** auth; Tailnet perimeter guard in front of WebAuthn. |
 | **S3 — Lattices broken** | Structural break of ML-KEM / ML-DSA | Hybrid combiners retain full classical + symmetric security; **NIST FIPS 205 `SLH-DSA-SHA2-128s`** stateless hash-based composite signatures in `sanctum-vault` (`ed25519+slh-dsa-sha2-128s`) and the `sanctum-cli` mesh signer (`CompositeSlhDsaEd25519Signer`). |
 | **S4 — Crypto Apocalypse** | Simultaneous RSA + ECC + Lattice collapse | Pure symmetric & information-theoretic layers: **`sanctum-pq-terminator --psk-file`** (256-bit out-of-band PSK `AES-256-GCM` + `HMAC-SHA256` outer tunnel), **`sanctum-vault-armor` v2** (information-theoretic `GF(256)` Shamir symmetric witness layer alongside TOPRF + ML-KEM-768), **`sanctum-vault` `X-Wing-S4-v2`** triple-family combiner + `RecoveryContainerV2` (independent per-recipient KEKs + offline 256-bit device mix key), and AES-256-GCM + Argon2id backups. |
 
