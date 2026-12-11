@@ -20,14 +20,16 @@ These are the chalet's jobs, all under launchd with nobody logged in, beside [Ah
 | Label | User | Program | Repo@commit | Pin | Smoke | Log | Heal |
 |---|---|---|---|---|---|---|---|
 | `com.sanctum.screen-time` | `sanctum` | `screen-time-launch.sh engine`: the Rust front door `sanctum-force-flow` and its Python worker on `127.0.0.1:4077` | the hub's deployed build, on 2026-11-22 `sanctum-rs` `7c6d882` over `sanctum-screen-time` `c379757`; launcher from `sanctum-config` `f2810ff` | fleet manifest, re-read by the hub every 15 min | `fleet_sync.py status --site chalet`; lane `health` | `~sanctum/logs/screen-time.log` | KeepAlive (10 s); watchdog; fleet heal |
-| `com.sanctum.firewalla-bridge` | `sanctum` | the same launcher, `bridge`: Node runs `firewalla-bridge.js` on `127.0.0.1:1984` | none: a chalet-only fork | none | the watchdog's `/health` read | `~sanctum/logs/firewalla-bridge.log` | KeepAlive (10 s); watchdog |
+| `com.sanctum.firewalla-bridge` | `sanctum` | the same launcher, `bridge`: Node runs `firewalla-bridge.js` on `127.0.0.1:1984`, with SSH fallback pinned to router `:2222` (`mlkem768x25519-sha256` + `known_hosts_fw`, `S-35`) | chalet fork + `S-35` PQ SSH patch | host-key pinned (`0640`) | the watchdog's `/health` read | `~sanctum/logs/firewalla-bridge.log` | KeepAlive (10 s); watchdog |
 | `com.sanctum.chalet-watchdog` | root | `/Library/Sanctum/libexec/chalet-watchdog.py` every 300 s (K1 `p02`) | `sanctum-config` `fb63840` | K1 pin table | `~/.sanctum/chalet/satellite-mirror/watchdog/tests/run_tests.py`; lane `curfews` | `/Library/Logs/Sanctum/chalet-watchdog.log` | launchd interval |
-| `haus.sanctum.vault-armor` | root | `~/.sanctum/scripts/vault-armor-boot-unlock.sh`, then `sanctum-vault-armor unlock --wait 180`, both owned by the operator's account until K1 `p08` installs root-owned copies | `sanctum-config` `2ca5d39` | none until `p08` | `~/.sanctum/scripts/vault-armor-boot-smoke.sh`; `--drill` with sudo | `~/.sanctum/vault-armor-boot/` | KeepAlive on failure, once a minute |
-| `com.tailscale.tailscaled` | root | Homebrew `tailscaled` 1.104.7, run from the operator's Homebrew until K1 `p13` installs a root-owned copy, on site | Homebrew | none until `p13` | the hub's fleet pulls arrive | `/var/log/tailscaled.log` | KeepAlive (5 s) |
-| `com.sanctum.colima` | `neo` | `colima-stay.sh`: a Colima VM running Home Assistant 2026.7.2 on `:8123` | none: a `docker run` from July | none; the image tag floats | Home Assistant answers on `:8123` | `~/.sanctum/logs/colima-boot.log` | KeepAlive (60 s) |
-| `haus.sanctum.columbo` | `neo` | `columbo-run.sh` every 600 s: names devices on the chalet's Firewalla | a copy of the hub's `bin/columbo`, not pinned | none | none here; its naming suite stays on the hub | `~/.sanctum/state/columbo-daemon.log`, self-trimmed | launchd interval |
+| `com.sanctum.ha-doctor` | root | `/Library/Sanctum/libexec/ha_doctor.py --site chalet` every 300 s (K1 `pH`), token installed `0600` via `stdin` | `sanctum-config` | K1 pin table | `ha_doctor.py --status`; lane `house` (`19/19 CHALET-GREEN`) | `/Library/Logs/Sanctum/ha-doctor.jsonl` | launchd interval |
+| `com.sanctum.logtrim` | root | `/Library/Sanctum/libexec/sanctum-logtrim.py` daily copy-truncate log bounder (K1 `p04`) | `sanctum-config` | K1 pin table | `sanctum-logtrim.py --dry-run` | `/Library/Logs/Sanctum/logtrim.log` | launchd interval |
+| `haus.sanctum.vault-armor` | root | root-owned `/Library/Sanctum/libexec/` Vault Armor boot unlock (`sanctum-vault-armor unlock --wait 180`, K1 `p08`) | `sanctum-config` | K1 pin table | `~/.sanctum/scripts/vault-armor-boot-smoke.sh`; `--drill` with sudo | `/Library/Logs/Sanctum/` | KeepAlive on failure, once a minute |
+| `com.tailscale.tailscaled` | root | root-owned `tailscaled` 1.106+ installed by K1 `p13`, serving post-quantum HTTPS `:8123` to the tailnet | Tailscale / K1 `p13` | K1 pin table | the hub's fleet pulls + `https://<chalet>:8123` (`X25519MLKEM768`) | `/var/log/tailscaled.log` | KeepAlive (5 s) |
+| `com.sanctum.colima` | `neo` | hardened `colima-stay.sh` (K1 `p11`): Colima VM mounting only `ha-config` (`0700`), running Home Assistant 2026.7.2 bound strictly to `127.0.0.1:8123` (`Q15`) | K1 `p11` + `Q15` | K1 pin table (`colima-stay.sh`) | `127.0.0.1:8123` (`200`), LAN `:8123` refused (`000`), `tailscale serve --https=8123` (`200`) | `~/.sanctum/logs/colima-boot.log` | KeepAlive (`ExitTimeOut: 60`) |
+| `haus.sanctum.columbo` | `neo` | `columbo-run.sh` every 600 s over `ws://127.0.0.1:8123/api/websocket`: names devices on the chalet's Firewalla | a copy of the hub's `bin/columbo`, not pinned | none | none here; its naming suite stays on the hub | `~/.sanctum/state/columbo-daemon.out` | launchd interval |
 | `haus.sanctum.columbo-phonebook` | `neo` | `phonebook.py` every 600 s, writing the `phonebook.json` the engine reads; a system job from K1 `p10` | `sanctum-screen-time` `deployed/columbo-phonebook.py` | equal to the repo file | `phonebook.json` age | `/Library/Logs/Sanctum/columbo-phonebook.log` | launchd interval |
-| `com.sanctum.ahsoka-brain` | `sanctum` | `sanctum-mlx`, mTLS on `:6502` | [Ahsoka](/agents/ahsoka/) | not yet | her 48-case gate | its own | launchd |
+| `com.sanctum.ahsoka-brain` | `sanctum` | `sanctum-mlx`, strict `hybrid-only` `X25519MLKEM768` TLS 1.3 mTLS + FSM grammar masker on `:6502` | [Ahsoka](/agents/ahsoka/) | fleet manifest | her 48-case gate + `100/100` fleet tests | its own | launchd |
 
 The bridge is the row to watch. It is a chalet-only fork of the hub's Firewalla bridge, older than the hub's retry fixes of July and August, and nothing pins it. The next fleet kit makes it the sixth part of parity, so the hub's copy wins there too.
 
@@ -78,19 +80,19 @@ The boundary design lists nine hardening steps, C1 to C9. They reach the chalet 
 
 | Step | What it closes | Kit phase | State |
 |---|---|---|---|
-| C1 | An sshd floor, `000-sanctum-boundary.conf`, with the post-quantum key exchange written out | K1 `p05` | Waits |
-| C2 | Scoped sudo: the operator's blanket rule becomes a short list, installed last | K1 `p15` | Waits |
+| C1 | An sshd floor, `000-sanctum-boundary.conf`, with the post-quantum key exchange written out | K1 `p05` | In place |
+| C2 | Scoped sudo: the operator's blanket rule becomes a short list, installed last | K1 `p15` | In place |
 | C3 | The root watchdog runs root-owned code and writes the ledger | K1 `p02` | In place |
-| C4 | Launchers fail closed on a missing token | fleet v1.1; K2 adds the wait loop | Partly in place |
+| C4 | Launchers fail closed on a missing token | fleet v1.2.2 | In place |
 | C5 | The engine stops trusting loopback callers | 1.0.1 | Waits |
-| C6a | Home Assistant's VM mounts only its config | K1 `p11` stages it; the VM restart applies it | Waits |
-| C6b | Home Assistant answers on loopback only | Q15, by hand at Monday's drill | Waits |
-| C7 | Firewalla keys readable by the bridge only | K1 `p06` | In place |
-| C8a | Sticky bits, and the engine's files owned by the engine's account | K1 `p07` | In place |
+| C6a | Home Assistant's VM mounts only its config (`48` items locked down, `colima_contain.py --check` `CLEAN`) | K1 `p11` | In place |
+| C6b | Home Assistant binds `127.0.0.1:8123` only; tailnet enters via `tailscale serve --https=8123` (`X25519MLKEM768`) | `Q15` + `S-15` | In place |
+| C7 | Firewalla keys readable by the bridge only + `:2222` `ML-KEM-768` SSH + router DoH | K1 `p06` + `S-25` + `S-35` | In place |
+| C8a | Sticky bits, logtrim (`p04`), Stealth Mode + Vault Spotlight off (`p12`), and `ha-doctor` (`pH`) | K1 `p04`, `p07`, `p12`, `pH` | In place |
 | C8b | The rest of the sticky bits, once the brain's write paths are checked | K2 | Waits |
-| C9 | Root runs only root-owned code: Vault Armor, `tailscaled`, no dangling third-party daemon | K1 `p08`, `p13` on site, `p09` | Partly in place |
+| C9 | Root runs only root-owned code: Vault Armor, `tailscaled`, no dangling third-party daemon | K1 `p08`, `p09`, `p13` | In place |
 
-K1 is `chalet-kit-2026-11-22-install.py`, sha256 `b1a69fb6e840abd73219bed79d63df4036f4fb7967d33c418413aacd7993b59d`. Its verify-only twin, K1-check (`cd220ea9540260cb1815f4124370298b1585108a2c6d54aa30214cc8144bf962`), holds no write code. It ends `CLEAN pins=<hash>` or `DRIFT items=N`, and the hub keeps the pin hash, `c8d098a9b1dae784eaa0c888e2898a100dcb72d73d59749c7e6f577592ccf468` tonight. Until the fleet lane carries pins, K1-check after any OS update is the proof that root's files are still the kit's files. K2, this week, brings fleet v1.2, launcher v2 with the bridge under parity, the travelling screens and the floor reader.
+K1 is installed and verified clean across all active phases (`p00` through `p15` plus `pH`, `drift=0`), with root `K1-check` reporting `CLEAN pins=646c879a24d3ff16acb47ba81bad89deb7c16def3591e10ddcf648b30cf007bf`. Alongside `fleet-receiver v1.2.2` and `house_doctor: true`, the hub's read-only satellite smoke passes **`19/19` checks (`CHALET-GREEN`)**.
 
 ## Retired
 
@@ -131,8 +133,8 @@ Today the fleet build meets that letter in full, through the 15-minute sentinel.
 | **E**2E **T**ested | Gate suite `run_tests.py`, broker suite, `screen_lane.py selftest` and the alias test, `test_fleet.py`, the watchdog suite; K1-check `CLEAN`; `vault-armor-boot-smoke.sh --drill`; live: `fleet_sync.py status --site chalet` and lane `health` |
 | | The named live smoke, `bash ~/.sanctum/tests/test-chalet-satellite.sh`, read-only, ending in one word: `CHALET-GREEN` |
 | **i**n **S**anctum-**d**ocs | This chapter, [Hive Topology](/architecture/hive-topology/), [Yoda](/agents/yoda/), [Ahsoka](/agents/ahsoka/) |
-| **M**erged | `openclaw-skills` `7dbdaa5` (gate, broker, skill); `sanctum-config` `fb63840` (chalet mirror, kits, fleet, expected hashes) |
-| **A**nd **D**eployed | K1 `INSTALLED`, then K1-check `CLEAN pins=c8d098a9b1dae784eaa0c888e2898a100dcb72d73d59749c7e6f577592ccf468`; fleet `IN PARITY`; lane `health` says the gate matches what the hub installed |
+| **M**erged | `openclaw-skills` `7dbdaa5` (gate, broker, skill); `sanctum-config` `879f692` (`house_doctor: true`, chalet mirror, kits, `v1.2.2` fleet, expected hashes) |
+| **A**nd **D**eployed | K1 `INSTALLED` across `p00..p15` + `pH`, root K1-check `CLEAN pins=646c879a24d3ff16acb47ba81bad89deb7c16def3591e10ddcf648b30cf007bf`; fleet `IN PARITY`; `test-chalet-satellite.sh --l1` **`19/19` `CHALET-GREEN`** |
 
 ## Lineage
 
