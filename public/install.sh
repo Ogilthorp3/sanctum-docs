@@ -373,7 +373,7 @@ fi
 
 say "Bootstrap complete. Turn this Mac into a full sovereign Sanctum hub:"
 detail "  1. sanctum hive join      — Claim your zero-PII Sovereign Seal (Seed #1 / Founding Circle)"
-detail "  2. sanctum haus install   — 32 signed sanctum-rs Rust services (sanctum-mlx, proxyd,"
+detail "  2. sanctum haus install   — 31 signed sanctum-rs Rust services (sanctum-mlx, proxyd,"
 detail "                              Presidio, Memory Vault, Castellan, Force Flow, Watchdog,"
 detail "                              Msg-Bus, Chitti, Thalamus, Triage, Pressure Valve, Chi),"
 detail "                              per-machine mTLS PKI, local Dragon (${HAUS_DL_HINT})"
@@ -476,7 +476,7 @@ printf '%s\n' "$RESET"
 say "You're ready. When you have a moment, run:"
 print_first_time_brew_hint
 printf "\n"
-detail "  ${BOLD}sanctum haus install${RESET}               ${DIM}— full Rust engine (32 signed sanctum-rs binaries + Dragon)${RESET}"
+detail "  ${BOLD}sanctum haus install${RESET}               ${DIM}— full Rust engine (31 signed sanctum-rs binaries + Dragon)${RESET}"
 detail "  ${BOLD}sanctum haus seats${RESET}                 ${DIM}— wire \$0 flat-rate Claude / Grok / Gemini sub proxies${RESET}"
 detail "  ${BOLD}sanctum ui${RESET}                         ${DIM}— local zero-cloud web dashboard (127.0.0.1:1119)${RESET}"
 detail "  ${BOLD}sanctum onboard --recipe family${RESET}    ${DIM}— first-run wizard (backups + AI keys)${RESET}"

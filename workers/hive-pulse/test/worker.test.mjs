@@ -359,22 +359,22 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   );
   assert.equal(badVerify.status, 404);
 
-  // Version check reports 1.0.16
+  // Version check reports 1.0.17
   const latestRes = await handleLatestJson(
-    new Request("https://hive.sanctum.run/latest.json?v=1.0.16&os=macos"),
+    new Request("https://hive.sanctum.run/latest.json?v=1.0.17&os=macos"),
     env,
     null,
     t0
   );
   assert.equal(latestRes.status, 200);
   const latestData = await latestRes.json();
-  assert.equal(latestData.latest_version, "1.0.16");
-  assert.equal(latestData.rust_tag, "rust-v1.0.8");
+  assert.equal(latestData.latest_version, "1.0.17");
+  assert.equal(latestData.rust_tag, "rust-v1.0.9");
   assert.equal(
     latestData.rust_url,
-    "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.8/sanctum-rust-suite-arm64.tar.gz"
+    "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.9/sanctum-rust-suite-arm64.tar.gz"
   );
-  assert.equal(latestData.rust_sha256, "1046999df98beda4d121234a1e27dd8e6d1af6ab972ff192b7386a2dbb6ea597");
+  assert.equal(latestData.rust_sha256, "8745fbc5627f53845bd9d8aecb035291bfcdfaa57c3cb01d623ab681540fcac5");
   assert.equal(latestData.dragon_tag, "dragon-3");
   assert.equal(latestData.dragon_adapter, "arete-dragon3-e01c1e96e728");
 
@@ -382,9 +382,9 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   const aRes = await handleAnalytics(env, t0 + 7200_000);
   assert.equal(aRes.status, 200);
   const analytics = await aRes.json();
-  assert.equal(analytics.latest_version, "1.0.16");
-  assert.equal(analytics.rust_tag, "rust-v1.0.8");
-  assert.equal(analytics.rust_services, 32);
+  assert.equal(analytics.latest_version, "1.0.17");
+  assert.equal(analytics.rust_tag, "rust-v1.0.9");
+  assert.equal(analytics.rust_services, 31);
   assert.equal(analytics.total_nodes, 3);
   assert.equal(analytics.milestones.seed_zero.nodes, 1);
   assert.equal(analytics.milestones.seed_one.claimed, true);
