@@ -281,8 +281,18 @@ export async function handlePulse(request, env, nowMs = Date.now()) {
       assignedSeat = Number(maxRow?.max_seat ?? 0) + 1;
     }
 
-    const effectiveChip = chip !== "Unknown" ? chip : (existing?.chip || "Unknown");
-    const effectiveRam = memoryGb > 0 ? memoryGb : Number(existing?.memory_gb || 0);
+    const prevChip = existing?.chip || "Unknown";
+    const isDegradedArmFallback = chip === "arm" && prevChip !== "Unknown" && prevChip !== "arm";
+    const effectiveChip = isDegradedArmFallback
+      ? prevChip
+      : chip !== "Unknown"
+        ? chip
+        : prevChip;
+    const effectiveRam = isDegradedArmFallback && Number(existing?.memory_gb || 0) > 0
+      ? Number(existing.memory_gb)
+      : memoryGb > 0
+        ? memoryGb
+        : Number(existing?.memory_gb || 0);
     const effectiveCountry = country !== "ZZ" ? country : (existing?.country || "ZZ");
 
     seal = await mintSealObject({
@@ -307,8 +317,16 @@ export async function handlePulse(request, env, nowMs = Date.now()) {
            claim_code = COALESCE(nodes.claim_code, excluded.claim_code),
            last_seen_at = excluded.last_seen_at,
            onboard_completed = MAX(nodes.onboard_completed, excluded.onboard_completed),
-           chip = CASE WHEN excluded.chip != 'Unknown' THEN excluded.chip ELSE nodes.chip END,
-           memory_gb = CASE WHEN excluded.memory_gb > 0 THEN excluded.memory_gb ELSE nodes.memory_gb END,
+           chip = CASE
+             WHEN excluded.chip IN ('Unknown', 'arm') AND nodes.chip NOT IN ('Unknown', 'arm') THEN nodes.chip
+             WHEN excluded.chip != 'Unknown' THEN excluded.chip
+             ELSE nodes.chip
+           END,
+           memory_gb = CASE
+             WHEN excluded.chip = 'arm' AND nodes.chip NOT IN ('Unknown', 'arm') AND nodes.memory_gb > 0 THEN nodes.memory_gb
+             WHEN excluded.memory_gb > 0 THEN excluded.memory_gb
+             ELSE nodes.memory_gb
+           END,
            os_version = CASE WHEN excluded.os_version != 'Unknown' THEN excluded.os_version ELSE nodes.os_version END,
            country = CASE WHEN excluded.country != 'ZZ' THEN excluded.country ELSE nodes.country END,
            cli_version = CASE WHEN excluded.cli_version != 'unknown' THEN excluded.cli_version ELSE nodes.cli_version END,
@@ -337,6 +355,11 @@ export async function handlePulse(request, env, nowMs = Date.now()) {
         throw err;
       }
     }
+  }
+
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (cache) {
+    await cache.delete(new Request("https://hive.sanctum.run/analytics", { method: "GET" })).catch(() => {});
   }
 
   const cutoff7d = isoTimestampHoursAgo(nowMs, 24 * 7);
@@ -412,6 +435,12 @@ export async function handleDeletePulse(nodeId, env) {
   }
   const res = await env.DB.prepare("DELETE FROM nodes WHERE node_id = ?").bind(cleanId).run();
   const changes = Number(res?.meta?.changes ?? 0);
+  if (changes > 0) {
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    if (cache) {
+      await cache.delete(new Request("https://hive.sanctum.run/analytics", { method: "GET" })).catch(() => {});
+    }
+  }
   return jsonResponse({ ok: true, removed: changes > 0 });
 }
 
@@ -499,6 +528,11 @@ export async function handleLatestJson(request, env, ctx, nowMs = Date.now()) {
 
 export async function handleAnalytics(env, nowMs = Date.now()) {
   const cutoff24h = isoTimestampHoursAgo(nowMs, 24);
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (cache) {
+    await cache.delete(new Request("https://hive.sanctum.run/analytics", { method: "GET" })).catch(() => {});
+  }
+
   const cutoff7d = isoTimestampHoursAgo(nowMs, 24 * 7);
   const cutoff30d = isoTimestampHoursAgo(nowMs, 24 * 30);
   const sinceDate = isoDateDaysAgo(nowMs, 305);

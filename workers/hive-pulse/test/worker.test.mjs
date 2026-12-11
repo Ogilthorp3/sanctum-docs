@@ -67,8 +67,12 @@ function createMockDb() {
               existing.claim_code = existing.claim_code || claim_code;
               existing.last_seen_at = last_seen_at;
               existing.onboard_completed = Math.max(existing.onboard_completed, onboard_completed);
-              if (chip !== "Unknown") existing.chip = chip;
-              if (memory_gb > 0) existing.memory_gb = memory_gb;
+              const degradedArm =
+                chip === "arm" && existing.chip !== "Unknown" && existing.chip !== "arm";
+              if (!degradedArm && chip !== "Unknown") existing.chip = chip;
+              if (!(degradedArm && existing.memory_gb > 0) && memory_gb > 0) {
+                existing.memory_gb = memory_gb;
+              }
               if (os_version !== "Unknown") existing.os_version = os_version;
               if (country !== "ZZ") existing.country = country;
               if (cli_version !== "unknown") existing.cli_version = cli_version;
@@ -476,4 +480,110 @@ test("install-event records zero-PII aggregate funnel steps, rejects invalid inp
   assert.equal(analytics.install_funnel.daily.length, 1);
   assert.equal(analytics.install_funnel.daily[0].date, "2026-11-27");
   assert.equal(analytics.install_funnel.daily[0].cli_installed, 2);
+});
+
+test("degraded stripped-PATH arm/16GB heartbeat does not overwrite known Apple Silicon chip and RAM", async () => {
+  const db = createMockDb();
+  const env = { DB: db, SEAL_SECRET: "unit-test-secret" };
+  const t0 = Date.parse("2026-12-11T12:00:00Z");
+  const nodeId = "feedfacecafebeef0011223344556677";
+
+  // 1. Initial join with real sysctl metrics (Apple M4 Max, 128 GB)
+  const joinRes = await handlePulse(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        node_id: nodeId,
+        event: "join",
+        onboard_completed: true,
+        chip: "Apple M4 Max",
+        memory_gb: 128,
+        os_version: "macOS 26.2",
+        country: "CA",
+        cli_version: "1.0.16",
+        modules: ["proxyd", "rust-suite"],
+      }),
+    }),
+    env,
+    t0
+  );
+  assert.equal(joinRes.status, 200);
+  const joinBody = await joinRes.json();
+
+  // 2. Degraded LaunchAgent heartbeat where /usr/sbin was missing from PATH -> chip='arm', memory_gb=16
+  const degRes = await handlePulse(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        node_id: nodeId,
+        event: "heartbeat",
+        onboard_completed: true,
+        chip: "arm",
+        memory_gb: 16,
+        os_version: "macOS 26.2",
+        country: "CA",
+        cli_version: "1.0.17",
+        modules: ["proxyd", "rust-suite"],
+      }),
+    }),
+    env,
+    t0 + 3600_000
+  );
+  assert.equal(degRes.status, 200);
+  const degBody = await degRes.json();
+  // Public hash must stay anchored to Apple M4 Max / 128 GB
+  assert.equal(degBody.seal.public_hash, joinBody.seal.public_hash);
+
+  const aRes = await handleAnalytics(env, t0 + 7200_000);
+  const analytics = await aRes.json();
+  assert.equal(analytics.total_ram_gb, 128);
+  assert.equal(analytics.by_chip["Apple M4 Max"], 1);
+  assert.equal(analytics.by_chip.arm, undefined);
+  assert.equal(analytics.by_version["1.0.17"], 1);
+
+  // 3. Conversely, if a row previously landed as 'arm' / 16 GB, a healthy heartbeat upgrades it
+  const degradedFirstId = "0011223344556677feedfacecafebeef";
+  await handlePulse(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        node_id: degradedFirstId,
+        event: "heartbeat",
+        chip: "arm",
+        memory_gb: 16,
+        os_version: "macOS 26.2",
+        country: "CA",
+        cli_version: "1.0.16",
+      }),
+    }),
+    env,
+    t0
+  );
+  await handlePulse(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        node_id: degradedFirstId,
+        event: "heartbeat",
+        chip: "Apple M4 Pro",
+        memory_gb: 64,
+        os_version: "macOS 26.2",
+        country: "CA",
+        cli_version: "1.0.17",
+      }),
+    }),
+    env,
+    t0 + 60_000
+  );
+
+  const aRes2 = await handleAnalytics(env, t0 + 7200_000);
+  const analytics2 = await aRes2.json();
+  assert.equal(analytics2.total_ram_gb, 192);
+  assert.equal(analytics2.by_chip["Apple M4 Max"], 1);
+  assert.equal(analytics2.by_chip["Apple M4 Pro"], 1);
+  assert.equal(analytics2.by_chip.arm, undefined);
 });
