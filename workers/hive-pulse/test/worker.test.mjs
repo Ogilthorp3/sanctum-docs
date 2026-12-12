@@ -587,3 +587,80 @@ test("degraded stripped-PATH arm/16GB heartbeat does not overwrite known Apple S
   assert.equal(analytics2.by_chip["Apple M4 Pro"], 1);
   assert.equal(analytics2.by_chip.arm, undefined);
 });
+
+test("SEED_INVITE_TOKEN blocks bot squatters from sniping Seed #1 while allowing heartbeats and post-gate seats", async () => {
+  const db = createMockDb();
+  const env = {
+    DB: db,
+    SEAL_SECRET: "unit-test-secret",
+    SEED_INVITE_TOKEN: "SEED1-FOUNDER-KEY",
+    GATED_MAX_SEAT: "1",
+  };
+  const node1 = "11112222333344445555666677778888";
+  const node2 = "9999aaaabbbbccccddddeeeeffff0000";
+
+  // 1. Uninvited bot curl gets 403 invite_required and inserts 0 rows
+  const botRes = await worker.fetch(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: node1, event: "join", chip: "Apple M4", memory_gb: 32 }),
+    }),
+    env
+  );
+  assert.equal(botRes.status, 403);
+  const botBody = await botRes.json();
+  assert.equal(botBody.error, "invite_required");
+  assert.equal(botBody.reserved_seat, 1);
+  assert.equal(db._nodes.size, 0);
+
+  // 2. Wrong invite token also rejected with 403
+  const badTokenRes = await worker.fetch(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Sanctum-Invite": "WRONG-KEY" },
+      body: JSON.stringify({ node_id: node1, event: "join", chip: "Apple M4", memory_gb: 32 }),
+    }),
+    env
+  );
+  assert.equal(badTokenRes.status, 403);
+  assert.equal(db._nodes.size, 0);
+
+  // 3. Valid invite via /i/<token>/pulse path (v1.0.17 bottle compatibility) mints Seed #1!
+  const seed1Res = await worker.fetch(
+    new Request("https://hive.sanctum.run/i/SEED1-FOUNDER-KEY/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: node1, event: "join", chip: "Apple M4 Max", memory_gb: 64, country: "CA" }),
+    }),
+    env
+  );
+  assert.equal(seed1Res.status, 200);
+  const seed1Body = await seed1Res.json();
+  assert.equal(seed1Body.seal.seat_number, 1);
+  assert.equal(seed1Body.seal.tier, "seed-1");
+
+  // 4. Subsequent heartbeats from Seed #1 WITHOUT any invite token succeed cleanly
+  const hbRes = await worker.fetch(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: node1, event: "heartbeat", chip: "Apple M4 Max", memory_gb: 64, country: "CA" }),
+    }),
+    env
+  );
+  assert.equal(hbRes.status, 200);
+
+  // 5. Seat #2 (> GATED_MAX_SEAT=1) opens automatically without needing an invite token
+  const seat2Res = await worker.fetch(
+    new Request("https://hive.sanctum.run/pulse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: node2, event: "join", chip: "Apple M3", memory_gb: 24, country: "US" }),
+    }),
+    env
+  );
+  assert.equal(seat2Res.status, 200);
+  const seat2Body = await seat2Res.json();
+  assert.equal(seat2Body.seal.seat_number, 2);
+});

@@ -402,10 +402,42 @@ print_first_time_brew_hint() {
     fi
 }
 
+run_hive_join_interactive() {
+    local tty_src="${1:-}"
+    local inv="${SANCTUM_HIVE_INVITE:-}"
+    if [ -z "$inv" ]; then
+        local inv_prompt
+        inv_prompt="$(printf '%s    Founder invite token for Seed #1 / Founding Circle %s(press Enter if none)%s: ' "$DIM" "$RESET$DIM" "$RESET")"
+        if [ -n "$tty_src" ]; then
+            read -r -p "$inv_prompt" inv < "$tty_src" || inv=""
+        else
+            read -r -p "$inv_prompt" inv || inv=""
+        fi
+    fi
+    inv="$(printf '%s' "$inv" | tr -d '[:space:]')"
+    if [ -n "$inv" ] && [[ "$inv" =~ ^[A-Za-z0-9_-]{6,128}$ ]]; then
+        if [ -n "$tty_src" ]; then
+            SANCTUM_HIVE_INVITE="$inv" SANCTUM_HIVE_PULSE_URL="https://hive.sanctum.run/i/${inv}" sanctum hive join < "$tty_src" || true
+        else
+            SANCTUM_HIVE_INVITE="$inv" SANCTUM_HIVE_PULSE_URL="https://hive.sanctum.run/i/${inv}" sanctum hive join || true
+        fi
+        # Normalize saved endpoint back to canonical root so the invite token never lingers on disk
+        if [ -f "$HOME/.sanctum/state/hive-pulse.json" ]; then
+            python3 -c 'import json, pathlib; p = pathlib.Path.home() / ".sanctum/state/hive-pulse.json"; d = json.loads(p.read_text()); d["endpoint"] = "https://hive.sanctum.run"; p.write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")' 2>/dev/null || true
+        fi
+    else
+        if [ -n "$tty_src" ]; then
+            sanctum hive join < "$tty_src" || true
+        else
+            sanctum hive join || true
+        fi
+    fi
+}
+
 if [ -t 0 ]; then
     read -r -p "$HIVE_PROMPT" hive_ans || hive_ans="n"
     if [[ "${hive_ans:-y}" =~ ^[Yy] ]]; then
-        sanctum hive join || true
+        run_hive_join_interactive
     fi
     read -r -p "$HAUS_PROMPT" haus_ans || haus_ans="n"
     if [[ "${haus_ans:-y}" =~ ^[Yy] ]]; then
@@ -432,7 +464,7 @@ if [ -t 0 ]; then
 elif (: < /dev/tty) 2>/dev/null; then
     read -r -p "$HIVE_PROMPT" hive_ans < /dev/tty || hive_ans="n"
     if [[ "${hive_ans:-y}" =~ ^[Yy] ]]; then
-        sanctum hive join < /dev/tty || true
+        run_hive_join_interactive /dev/tty
     fi
     read -r -p "$HAUS_PROMPT" haus_ans < /dev/tty || haus_ans="n"
     if [[ "${haus_ans:-y}" =~ ^[Yy] ]]; then

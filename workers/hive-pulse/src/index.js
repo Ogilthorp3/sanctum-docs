@@ -137,6 +137,21 @@ async function hmacSha256Hex(secret, message) {
   return bytesToHex(sig);
 }
 
+async function verifyInviteToken(supplied, expected) {
+  const cleanExpected = typeof expected === "string" ? expected.trim() : "";
+  if (!cleanExpected) return true;
+  const cleanSupplied = typeof supplied === "string" ? supplied.trim() : "";
+  if (!cleanSupplied || cleanSupplied.length > 128) return false;
+  const a = await sha256Hex(`sanctum-invite-v1:${cleanSupplied}`);
+  const b = await sha256Hex(`sanctum-invite-v1:${cleanExpected}`);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export function describeSeat(seatNumber) {
   const seat = Number(seatNumber ?? 0);
   if (seat <= 0) {
@@ -215,7 +230,7 @@ async function mintSealObject({ env, nodeId, seatNumber, firstSeenAt, chip, memo
   };
 }
 
-export async function handlePulse(request, env, nowMs = Date.now()) {
+export async function handlePulse(request, env, nowMs = Date.now(), pathInviteToken = "") {
   const len = Number(request.headers.get("content-length") || "0");
   if (len > 8192) {
     return jsonResponse({ ok: false, error: "payload_too_large" }, 413);
@@ -275,10 +290,34 @@ export async function handlePulse(request, env, nowMs = Date.now()) {
   }
 
   let seal = null;
+  const suppliedInvite =
+    pathInviteToken ||
+    request.headers.get("x-sanctum-invite") ||
+    (typeof body.invite_token === "string" ? body.invite_token : "");
+  const expectedInvite = typeof env.SEED_INVITE_TOKEN === "string" ? env.SEED_INVITE_TOKEN.trim() : "";
+  const gatedMaxSeat = Number(env.GATED_MAX_SEAT ?? 10);
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (!existing) {
       const maxRow = await env.DB.prepare("SELECT COALESCE(MAX(seat_number), 0) AS max_seat FROM nodes").first();
       assignedSeat = Number(maxRow?.max_seat ?? 0) + 1;
+
+      if (expectedInvite && gatedMaxSeat > 0 && assignedSeat <= gatedMaxSeat) {
+        const inviteOk = await verifyInviteToken(suppliedInvite, expectedInvite);
+        if (!inviteOk) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "invite_required",
+              reserved_seat: assignedSeat,
+              gated_max_seat: gatedMaxSeat,
+              hint: "Seed #1 and Founding Circle seats (#1-#10) require a founder invite token so bots cannot snipe them. Pass --invite <token> or SANCTUM_HIVE_INVITE=<token>.",
+              zero_pii: true,
+            },
+            403
+          );
+        }
+      }
     }
 
     const prevChip = existing?.chip || "Unknown";
@@ -832,7 +871,14 @@ export default {
     }
 
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const rawPath = url.pathname.replace(/\/+$/, "") || "/";
+    let path = rawPath;
+    let pathInviteToken = "";
+    const invitePrefix = rawPath.match(/^\/i\/([A-Za-z0-9_-]{6,128})(\/.*)?$/);
+    if (invitePrefix) {
+      pathInviteToken = invitePrefix[1];
+      path = invitePrefix[2] || "/";
+    }
 
     if (request.method === "GET" && (path === "/" || path === "/health")) {
       return jsonResponse({
@@ -853,7 +899,7 @@ export default {
     }
 
     if (request.method === "POST" && path === "/pulse") {
-      return handlePulse(request, env);
+      return handlePulse(request, env, Date.now(), pathInviteToken);
     }
 
     if (request.method === "POST" && path === "/install-event") {
