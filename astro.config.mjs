@@ -422,6 +422,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-11: The Twenty-Two-Second Law and the First Seat Beyond the Walls', slug: 'operations/2026-12-11-the-twenty-two-second-law-and-the-first-seat-beyond-the-walls' },
 								{ label: '2026-12-11 — Hybrid-Only Doors and Every Node in Lockstep', slug: 'operations/2026-12-11-hybrid-only-doors-and-every-node-in-lockstep' },
 								{ label: '2026-12-10 — Sixty-Six Theorems and Zero Bad Tokens', slug: 'operations/2026-12-10-sixty-six-theorems-and-zero-bad-tokens' },
 								{ label: '2026-12-10 — Fifty Theorems Across Every Layer', slug: 'operations/2026-12-10-fifty-theorems-across-every-layer' },
