@@ -24,25 +24,25 @@ Apple Root CA
 
 Installed from the official `nodejs.org` `.pkg`. Notarized by Apple, trusted timestamp, self-contained (statically links or bundles all its dylibs — no brew Cellar dependency chain). Path is stable because Apple's Installer pkg layout doesn't churn.
 
-**Used by**: 9 of 10 sanctum node services — `dench-proxy.js`, `ha-gateway.js`, `firewalla-bridge.js`, `claude-max-api-tailscale.js`, `command-center`, `jocasta-message-sync`, and three `jocasta-mcp` stdio instances.
+**Used by**: Sanctum's remaining Node-backed host services (`claude-max-api-tailscale.js`, `command-center`, `jocasta-message-sync`, and `jocasta-mcp` stdio instances; former Node proxies for HA and Firewalla graduated to Rust daemons, and the `:80` plain-HTTP proxy was retired).
 
 **Grants**: 13 TCC categories applied via `~/.sanctum/scripts/sanctum-grant-tcc.sh` — Full Disk Access, all SystemPolicy* folders, MediaLibrary, Photos, Reminders, Calendar, AddressBook, FileProviderDomain.
 
 **Maintenance**: when Node.js Foundation ships a new release and Sanctum wants to upgrade, re-run the `.pkg` installer (same signing identity, same Team ID — grants persist). brew node is irrelevant to this anchor; it can be unpinned and allowed to upgrade freely.
 
-## Anchor B — SanctumBridge.app
+## Anchor B — Sanctum Bridge.app
 
 ```
 Apple Root CA
  └─ Developer ID Certification Authority
      └─ Developer ID Application: Bertrand Nepveu (GJ994MN2YF)
-          └─ /Users/neo/Applications/SanctumBridge.app
-               ├─ Bundle ID: ai.openclaw.denchclaw  (stable)
+          └─ /Library/Application Support/Sanctum/Bridge/Sanctum Bridge.app
+               ├─ Bundle ID: haus.sanctum.bridge  (stable)
                ├─ Mach-O C launcher (Contents/MacOS/SanctumBridge)
                └─ posix_spawns /usr/local/bin/node as a child
 ```
 
-A signed `.app` bundle that proxies SQLite reads for iMessage, WhatsApp, Calendar, and Contacts — the [SanctumBridge](/architecture/sanctum-bridge/) service, in full elsewhere. The small C launcher embedded at `Contents/MacOS/SanctumBridge` (`launcher/main.c`, ~90 lines) is what holds the bundle-level TCC identity — TCC keys to the bundle ID `ai.openclaw.denchclaw` because that's the executable launchd spawns. The launcher then `posix_spawn`s `/usr/local/bin/node` as a child, which runs `Resources/bridge/server.js`.
+A signed `.app` bundle that proxies SQLite and EventKit reads for iMessage, WhatsApp, Mail, Calendar, and Contacts (`haus.sanctum.bridge` on port `4444`), paired with `Sanctum Backup.app` for backup reads; see [SanctumBridge](/architecture/sanctum-bridge/). The small C launcher embedded at `Contents/MacOS/SanctumBridge` (`launcher/main.c`, ~90 lines) holds the bundle-level TCC identity (`haus.sanctum.bridge`) because that is the executable `launchd` spawns. The launcher then `posix_spawn`s `/usr/local/bin/node` as a child, which runs `Resources/bridge/server.js`.
 
 **Used by**: one service — the FDA-privileged SQLite bridge.
 

@@ -32,7 +32,7 @@ All VM agents run through the OpenClaw gateway as a systemd user service. The ga
 |-------------|------|-----------------------------------------------|
 | **Jocasta** | CRM  | Contact management, relationship intelligence |
 
-Jocasta runs through the DenchClaw gateway on the Mac (the `~/.openclaw-dench/` profile, gateway port `19001`, token auth, LAN-bound) with direct access to Mac-native services and the Affinity CRM integration. She is named after the Jedi archivist. Someone has to remember everyone's birthday.
+Jocasta runs natively on the Mac host (`haus.sanctum.jocasta-crm` on `:6666` over `workspace.duckdb`, reading Apple data exclusively via signed `Sanctum Bridge.app` on `:4444`) with Affinity CRM integration. She is named after the Jedi archivist. Someone has to remember everyone's birthday.
 
 ## Model Configuration
 
@@ -79,14 +79,14 @@ See the [Services](/architecture/services/) page for the full 7-step request pip
 
 Each platform runs its own gateway instance:
 
-| Platform | Gateway     | Port  | Bind     | Config Location       |
-|----------|-------------|-------|----------|-----------------------|
-| Mac      | DenchClaw   | 19001 | LAN      | `~/.openclaw-dench/`  |
-| VM       | OpenClaw    | 1977  | LAN      | `~/.openclaw/`        |
+| Platform | Surface | Port | Bind | Config / Bundle |
+|----------|---------|------|------|-----------------|
+| Mac | Sanctum Bridge + Jocasta CRM | 4444 / 6666 | Loopback / Tailnet | `Sanctum Bridge.app` (`haus.sanctum.bridge`) |
+| VM | OpenClaw | 1977 | Host-forwarded | `~/.openclaw/` |
 
-The VM gateway runs as a systemd user service with linger enabled, starting automatically at boot. It uses a SOPS wrapper script to decrypt secrets before launch. Its `1977` is forwarded to the Mac over the lima port-bridge, so a `curl` to `127.0.0.1:1977` on the Mac actually reaches the VM gateway — a detail that has fooled at least one incident investigation into thinking it was a Mac-native service.
+The VM gateway runs as a systemd user service with linger enabled, starting automatically at boot. It uses a SOPS wrapper script to decrypt secrets before launch. Its `1977` is forwarded to the Mac over the Lima port-bridge, so a `curl` to `127.0.0.1:1977` on the Mac reaches the VM gateway.
 
-Both gateways run the same OpenClaw codebase with independent configurations. Two embassies, one language.
+Mac-native data never passes through an unprivileged host gateway: `Sanctum Bridge` holds the macOS TCC grants on `:4444`, while the VM runs the isolated agent runtime. Two domains, one strict boundary.
 
 ## Council Bridge
 
@@ -135,6 +135,6 @@ Skills are loaded from:
 
 The Holocron is the family-facing surface — the part of this system that doesn't require a terminal. It is now a signed and notarized native macOS app (`The Holocron.app`, bundle ID `com.manoir.the-holocron`), not a web page. See [Holocron App](/guides/holocron-app/) for the build, signing, and renderer-hardening workflow.
 
-The DenchClaw gateway also ships a browser chat profile at `~/.openclaw-dench/` (gateway `:19001`, token auth, LAN-bound, allowed origins `holocron` / `holocron.local`). It's the legacy web path: configured, but not the live interface and not currently listening. If you find yourself `curl`-ing `http://holocron/` and getting nothing, that's why — the family uses the app now.
+Legacy plain-HTTP browser chat aliases (`http://holocron/` on `:80` and `:19001`) are permanently retired so nothing listens on unencrypted HTTP. Family members use the signed native app or the post-quantum Command Center front door (`:1111`).
 
 The point of either surface is the same: let haushold members interact with the agent system without needing direct gateway access. Because explaining SSH to your family is a different kind of support ticket.

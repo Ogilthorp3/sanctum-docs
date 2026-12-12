@@ -13,7 +13,7 @@ Jocasta is Sanctum's answer to this. She manages contacts, tracks relationships,
 
 ## Role
 
-Jocasta is the CRM agent: contact management, relationship intelligence, and communication orchestration. She is the only agent running on the Mac side (DenchClaw), physically separated from the five VM agents by a network boundary and a philosophical one. The VM agents reason about the world. Jocasta remembers who's in it.
+Jocasta is the CRM agent: contact management, relationship intelligence, and communication orchestration. She is the only agent running directly on the Mac host (via [Sanctum Bridge](/architecture/sanctum-bridge/) and [Sanctum CRM](/architecture/crm-architecture/)), physically separated from the five VM agents by a network boundary and a philosophical one. The VM agents reason about the world. Jocasta remembers who's in it.
 
 This separation is not architectural vanity. iMessage, Apple Contacts, Calendar, Signal's local database — these are Mac-native services that cannot be accessed from a Linux VM. Jocasta lives on the Mac because the relationships live on the Mac. She goes where the data is.
 
@@ -47,13 +47,12 @@ She surfaces this context when it matters and stays quiet when it doesn't. The b
 
 ## Mac-Side Architecture
 
-Jocasta is the sole resident of the DenchClaw gateway on the Mac. This makes her both privileged and isolated — she has exclusive access to Mac-native services, but she's cut off from the VM agent council by a host-only network boundary.
+Jocasta runs natively on the Mac host (`haus.sanctum.jocasta-crm` on `:6666`, backed by `sanctum-crm` and `Sanctum Bridge.app` on `:4444`). This makes her both privileged and isolated: she accesses Mac-native data exclusively through the signed `Sanctum Bridge` door while staying separated from the VM agent sandbox by a host-only network boundary.
 
-The Council Bridge solves this. When Yoda needs relationship context, or Jocasta needs to inform the council about an incoming message, communication routes through SSH between the two gateways. It is not elegant. It is reliable, which is better.
+The Memory Vault and Council Bridge connect the two sides. Jocasta writes relationship context and sync summaries to the Vault, and when Yoda needs live CRM context over the host boundary, queries route over post-quantum SSH and loopback RPC. It is not flashy. It is reliable, which is better.
 
 ```
-Jocasta (Mac:1977) ──SSH──> Yoda (VM:OpenClaw)
-Yoda    (VM)         ──SSH──> Jocasta (Mac:1977)
+Jocasta (Mac · Sanctum Bridge :4444 / CRM :6666) <──SSH / Vault──> Yoda (VM :1977)
 ```
 
 She runs on the `council-crm` tier — the seat of the local 35B MoE (`council-mlx` on `:1337`), with the 27B dense (`council-local-think`) as fallback. This is not thrift; it is privacy. Jocasta reads from Signal's decrypted database, WhatsApp's ChatStore, iMessage, and Apple Contacts — Mac-native sources that must never leave the box. A cloud-primary tier like `council-brain` is, for her, disqualified regardless of capability. When the dense-27B champion campaign crowns, that adapter becomes her fallback and, if it proves the deeper thinker, her primary.
@@ -67,45 +66,43 @@ She runs on the `council-crm` tier — the seat of the local 35B MoE (`council-m
 | Parameter | Value |
 |-----------|-------|
 | Agent type | `crm` |
-| Host | Mac (DenchClaw gateway) |
-| Gateway port | 1977 |
-| Model tier | `council-crm` (`Qwen3.8-27B-4bit` local on `:1337` primary → `Ornith-1.5-9B-MLX-4bit` on `:3301` fallback) |
-| Config profile | `~/.openclaw/` (DenchClaw) |
-| Skills | `apple-toolkit`, Affinity CRM, LinkedIn extension |
+| Host | Mac (`Sanctum Bridge` `:4444` + `jocasta-crm` `:6666`) |
+| CRM UI port | 6666 (loopback + tailnet) |
+| Model tier | `council-crm` (`Qwen3.8-27B-4bit` local on `:1337` primary -> `Ornith-1.5-9B-MLX-4bit` on `:3301` fallback) |
+| Storage | `~/.sanctum/crm/workspace.duckdb` + Memory Vault |
+| Skills | `apple-toolkit`, `sanctum-crm`, Affinity CRM, LinkedIn extension |
 | Plugins | sanctum-memory (local, :42069) + Jina Reranker |
-| Bridge | Council Bridge (SSH, bidirectional with Yoda) |
-| Heartbeat | Every 2 hours via Council Bridge |
+| Bridge | Signed `Sanctum Bridge.app` (`haus.sanctum.bridge`, port `4444`) |
+| Sync cadence | Hourly 5-channel ingest + every 2 hours heartbeat |
 | Named after | Jocasta Nu, Chief Librarian of the Jedi Archives |
 
 ## Configuration
 
-Jocasta is defined in `instance.yaml` under the `services` section:
+Jocasta's CRM surfaces and sync jobs are supervised by LaunchAgents on the Mac:
 
 ```yaml
 jocasta:
   enabled: true
   type: crm
   host: mac
-  gateway: denchclaw
-  port: 1977
+  bridge_port: 4444
+  crm_port: 6666
   model: council-crm
-  config: "~/.openclaw/"
   skills:
     - apple-toolkit
+    - sanctum-crm
   integrations:
     - affinity-crm
     - linkedin-extension
-  bridge:
-    target: yoda
-    transport: ssh
-    heartbeat: 7200
-  description: "CRM Agent — contact management and relationship intelligence"
+  heartbeat: 7200
+  description: "CRM Agent: contact management and relationship intelligence"
 ```
 
-The DenchClaw gateway is managed by a LaunchAgent on the Mac:
+The CRM surface and TCC data door run as dedicated LaunchAgents on the Mac:
 
 ```
-~/Library/LaunchAgents/com.sanctum.gateway.plist
+~/Library/LaunchAgents/haus.sanctum.bridge.plist
+~/Library/LaunchAgents/haus.sanctum.jocasta-crm.plist
 ```
 
 <Aside type="note">
