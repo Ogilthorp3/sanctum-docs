@@ -1,0 +1,64 @@
+---
+title: "2026-12-12: The Gate That Waited for a Knock"
+description: "How a four-minute midnight mesh firmware reboot trapped the Rust Firewalla bridge in a 503 SdkNotReady Catch-22 for eleven hours, why the watchdog called 503 healthy, and how a sixty-second sidecar reconnect probe plus an Apple platform Python re-exec closed all three seams."
+heroImage: "./images/hero-2026-12-12-the-gate-that-waited-for-a-knock.jpg"
+heroPrompt: "Wide 16:9 archival cream fountain-pen ink-and-watercolor architectural illustration (#f8f5ec paper background) with strictly zero text, zero letters, zero numbers, zero symbols: A stone gatehouse archway split by a heavy brass portcullis lock on a watchmaker's oak-and-stone threshold. On the left side of the closed hatch, a small mechanical brass woodpecker clockwork probe taps a single glowing verdigris-teal pulse through a copper conduit into a sleeping brass relay bell inside the inner chamber, waking a warm amber lantern above the raised counterweights; on the right side, an Abyssinian cat sits poised on a stone sill watching fourteen tiny paper lanterns along a courtyard path relight one by one in soft morning light."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Archival cream ink-and-watercolor illustration of a stone gatehouse archway where a small brass clockwork probe taps a glowing verdigris-teal pulse into a sleeping inner relay bell to relight fourteen courtyard paper lanterns while an Abyssinian cat watches from the stone sill](./images/hero-2026-12-12-the-gate-that-waited-for-a-knock.jpg)
+
+At 00:06 on Saturday morning, the Wi-Fi mesh took four minutes off to install firmware `V7.2.8.8`. Everything in the closet forgave the blink except one brass latch on loopback `:1984`, which locked its own door from the inside and spent the next eleven hours waiting for somebody to knock through a keyhole it had just plugged.
+
+By mid-morning, two pages arrived back-to-back. First, the Constitutional Guardian reported an unconfirmed overnight hold streak (`577` minutes of `verdict=down` between `00:09` and the `10:00` morning wake boundary). Six minutes later, [Windu](/agents/windu/)'s hourly Curfew Canary called it plain: two attempts to toggle the canary host's `pause` primitive had failed, curfew enforcement could not be proven, and the fault sat on the [Firewalla bridge](/architecture/sanctum-firewalla/), not on `firemain`. [Tommy](/agents/tommy/) would have appreciated the honesty. A guard dog that sleeps through a router reboot is bad; a guard dog that refuses to pretend it is awake is doing its job.
+
+## One disconnect below the threshold, and a perfect Catch-22
+
+The disk logs told the whole sequence without a single missing second. While Wi-Fi was down between `00:06:43` and `00:10:15`, a routine `HostService.getAll` poll failed three retries with `ENETUNREACH` against the firewall box's `:8833` encipher listener. Inside the Node sidecar (`firewalla-sdk-sidecar.js`), `socketState` flipped to `"down"` and emitted **one** `disconnected` event over stdout IPC.
+
+One strike is below the bridge's three-strike respawn threshold (`RESET_THRESHOLD = 3`), so Rust kept the sidecar process alive and flipped `sdk_ready` to `false`. Four minutes later, Wi-Fi returned. At `00:16`, Rust's 60-second background discovery confirmed TCP `:8833` was reachable again. At `00:26`, the sidecar refreshed its 30-minute cloud token without a hitch.
+
+And still `/health` returned `503 SdkNotReady` until noon. Two polite guards were holding the door shut on each other:
+
+1. **Rust guarded the sidecar from unready traffic:** Every HTTP route that needed the SDK called `require_ready_sidecar`, which checked `state.is_sdk_ready()` and immediately rejected the request with `503 SdkNotReady` before touching stdin IPC.
+2. **The sidecar waited for traffic to declare itself ready:** Inside `firewalla-sdk-sidecar.js`, the transition from `socketState = "down"` back to `"up"` (which emits `{"event":"reconnected"}` to set `sdk_ready = true` in Rust) only fired after a non-`reload` SDK verb succeeded.
+3. **Background discovery checked the wire, never the sidecar:** Rust's 60-second rediscovery loop verified TCP `:8833` from its own socket and saw a cached IP hit, so it never sent an SDK probe through the sidecar handle.
+
+Neither side crashed. Neither side leaked memory. Each side simply waited for the other to speak first, like two excessively polite Montreal drivers at a four-way stop in January.
+
+## Why the ten-minute healer called `503` healthy
+
+In September we hardened `sanctum-firewalla-watch.sh` against [Darwin socket hangs](/operations/2026-09-17-firewalla-bridge-socket-hang-and-healing/) by probing `GET /health` over HTTP instead of trusting `pgrep` alone. Back then, the failure mode was a frozen event loop that never answered TCP (`code 000`). So the watcher treated **any** HTTP status between `100` and `599` as proof that the daemon was alive.
+
+An HTTP `503` is a very crisp HTTP response. Because the Rust server answered `/health` with `503` in under two milliseconds, logged zero new errors after `00:07`, and logged fresh cloud token refreshes every thirty minutes, `sanctum-firewalla-watch.sh` stamped `{"state":"HEALTHY","action":"none"}` seventy times in a row while fourteen daytime screens waited past `10:00` to be unblocked.
+
+## Three seams closed in one pass
+
+A manual `launchctl kickstart -k system/haus.sanctum.firewalla` restored `200 ok` (`sdkReady: true`) in three seconds, cleared all fourteen daytime screen holds once `screen_time.py`'s five-minute half-open circuit window elapsed, and returned Windu's Curfew Canary to `OK`. Then we made sure no router reboot can ever stage that standoff again.
+
+| # | Seam | Failure Mode Found Today | Permanent Fix Shipped | Verification Receipt |
+|---|---|---|---|---|
+| 1 | `sanctum-firewalla` (`sdk.rs`, `discovery.rs`) | `require_ready_sidecar` blocked all SDK traffic while `!sdk_ready`, starving the sidecar of the call needed to emit `reconnected` | Added `sdk::probe_reconnect`: whenever `!sdk_ready`, the 60s discovery loop bypasses the HTTP guard and sends `reload` + guarded `get sysInfo` straight through `SidecarHandle` | `sanctum-rs@5ab69a7`, `91/91` Rust unit + contract tests, canary `:19841` parity green |
+| 2 | `sanctum-firewalla-watch.sh` | Any `100..599` status on `/health` (including sustained `503`) counted as `HEALTHY` | On `503`, probes the firewall's `:8833` port from `topology.json`: unreachable logs `NETWORK-FLAP`; reachable holds `DEGRADED-503` for 3m (giving `probe_reconnect` three tries), then escalates to `API-STUCK` kickstart | `sanctum-config@53911f2`, `4/4` `test-sanctum-firewalla-watch.sh` + `78/78` deploy tests green |
+| 3 | `windu-doctor.py` + `haus.sanctum.windu-doctor.plist` | Running under Homebrew `Python.app` triggered macOS responsible-process socket filtering, returning `0` lines from child `/usr/sbin/netstat -an` and false `blind` `WARN`s | Pinned plist and `__main__` self-reexec to Apple platform `/usr/bin/python3`, restoring full 320-line listener visibility and `security_posture = GREEN` | `41/41` `test-security-posture-sentinel.sh` green; `security-posture.log` `GREEN` |
+| 4 | `sanctum-cli` GitHub Actions CI | Hosted `macos-latest` 7 GB VM tripped `detect_ram_gb() >= 8`, and PyPI `sagemcom_api` passed a 3rd arg to mocked `__post` | Asserted exact `round(hw.memsize / GiB)` match (`>= 4` GB) and variadic `fake_post` signature across `sagemcom_api` versions | `sanctum-cli@9301f2b`, `ruff` + `mypy` (`153` files) + GitHub Actions macOS CI green |
+
+<Aside type="caution" title="Never let a health gate starve its own recovery signal">
+Whenever a service rejects external requests while a dependency is marked unready, the recovery probe **must** hold a private handle below that gate. If the only path back to `ready = true` passes through a middleware that requires `ready == true`, a four-minute Wi-Fi blink becomes a permanent lock.
+</Aside>
+
+## The Apple platform Python footnote
+
+While auditing every remaining warning on Windu's doctor board during close-out, a second subtle Darwin trap surfaced. Running `security-posture-sentinel.sh` directly from `bash` reported `GREEN`, yet invoking the exact same script as a subprocess of `windu-doctor.py` reported `3301-plain=blind`, `heretic=blind`, `voice=blind`, and `vault42069=blind`.
+
+We had met its twin in October on `screen-time-exposure.sh`: under macOS 27, non-platform third-party binaries like Homebrew's `Python.app` trigger XNU responsible-process socket filtering on child `/usr/sbin/netstat -an -p tcp` calls, which exit `0` with zero lines of output. Switching `haus.sanctum.windu-doctor.plist` to `/usr/bin/python3` and adding a seven-line `__main__` re-exec guard inside `windu-doctor.py` restored all `320` TCP listener rows immediately and turned `security_posture` back to `OK`.
+
+## Lineage
+
+- [Sanctum Firewalla](/architecture/sanctum-firewalla/) : the hybrid Rust + Node sidecar architecture on `:1984`, updated today with `sdk::probe_reconnect` and 91 automated checks
+- [Screen-Time Enforcement](/operations/screen-time-enforcement/) : how Force Flow, the enforcement ledger, and the Constitutional Guardian audit every curfew and daytime release
+- [2026-09-17: The Hung Bridge and the Silent Healer](/operations/2026-09-17-firewalla-bridge-socket-hang-and-healing/) : the earlier Darwin `CLOSE_WAIT` incident that introduced HTTP status probing in `sanctum-firewalla-watch.sh`
+- [Windu](/agents/windu/) : the escalate-biased Security and Screen-Time DRI whose Curfew Canary caught the `:1984` pause failure
+
+The mesh router has its new firmware, the fourteen daytime screens are back on the morning ledger, and the brass woodpecker on `:1984` now knows how to knock on its own sidecar door without waiting for a human with `launchctl`.
