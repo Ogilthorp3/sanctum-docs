@@ -239,8 +239,8 @@ esac""",
     assert proc.stdin is not None
     proc.stdin.write(iso.encode("utf-8"))
     proc.stdin.close()
-    # 1/4 Hive=y, 2/4 Haus=n, 3/4 Yoda=<Enter>(default N), 4/4 Onboard=<Enter>(default N), ★ UI=<Enter>(default Y)
-    os.write(master_fd, b"y\nn\n\n\n\n")
+    # 1/4 Hive=y, InviteToken=<Enter>(none), 2/4 Haus=n, 3/4 Yoda=<Enter>(default N), 4/4 Onboard=<Enter>(default N), ★ UI=<Enter>(default Y)
+    os.write(master_fd, b"y\n\nn\n\n\n\n")
 
     output = bytearray()
     deadline = time.monotonic() + 20

@@ -33,7 +33,7 @@
     );
   line('Knock knock, Neo.');
   line('Follow the white rabbit.  →  /redpill/');
-  line('Konami is the key. Also try typing: neo · zelda · kane · habs · finish · 88mph');
+  line('Konami is the key. Also try typing: neo · zelda · kane · habs · lean4 · seed1 · finish · 88mph');
 
   // ───────────────────────────── konami sequence ────────────────────────
   const KONAMI = [
@@ -129,10 +129,12 @@
     neo:    () => glitchNearestHeading('#39ff14'),
     zelda:  () => glitchNearestHeading('#ffd700'),
     kane:   () => kaneLives(),
-    habs:   () => bannerFlash('GO HABS GO — NHL \'94 OVERTIME', '#ffffff', 'radial-gradient(ellipse at center, rgba(175,30,45,0.65) 0%, rgba(15,34,74,0.92) 78%)', '0 0 18px #af1e2d, 0 0 42px #192168'),
-    nhl94:  () => bannerFlash('GO HABS GO — NHL \'94 OVERTIME', '#ffffff', 'radial-gradient(ellipse at center, rgba(175,30,45,0.65) 0%, rgba(15,34,74,0.92) 78%)', '0 0 18px #af1e2d, 0 0 42px #192168'),
-    finish: () => bannerFlash('FINISH HIM — MAC BLACKHOLED.', '#ffdf6b', 'radial-gradient(ellipse at center, rgba(160,15,15,0.55) 0%, rgba(10,0,0,0.94) 78%)', '0 0 16px #ff2e2e, 0 0 44px #8b0000'),
-    '88mph': () => bannerFlash('88 MPH — FLUX CAPACITOR ARMED.', '#8ef6ff', 'radial-gradient(ellipse at center, rgba(255,140,0,0.45) 0%, rgba(4,16,32,0.92) 78%)', '0 0 16px #ff8c00, 0 0 40px #00d8ff'),
+    habs:   () => bannerFlash('GO HABS GO · NHL \'94 OVERTIME', '#ffffff', 'radial-gradient(ellipse at center, rgba(175,30,45,0.65) 0%, rgba(15,34,74,0.92) 78%)', '0 0 18px #af1e2d, 0 0 42px #192168'),
+    nhl94:  () => bannerFlash('GO HABS GO · NHL \'94 OVERTIME', '#ffffff', 'radial-gradient(ellipse at center, rgba(175,30,45,0.65) 0%, rgba(15,34,74,0.92) 78%)', '0 0 18px #af1e2d, 0 0 42px #192168'),
+    lean4:  () => bannerFlash('Q.E.D. · 66 LEAN 4 THEOREMS · 0 SORRY', '#f3c26b', 'radial-gradient(ellipse at center, rgba(212,149,46,0.34) 0%, rgba(10,10,12,0.94) 78%)', '0 0 18px #d4952e, 0 0 44px rgba(212,149,46,0.55)', 'clamp(24px, 4.4vw, 56px)'),
+    seed1:  () => bannerFlash('◆ SEED #1 · FIRST BEYOND THE WALLS [OPEN]', '#34d399', 'radial-gradient(ellipse at center, rgba(52,211,153,0.28) 0%, rgba(10,12,16,0.95) 78%)', '0 0 18px #34d399, 0 0 44px rgba(52,211,153,0.45)', 'clamp(22px, 4.2vw, 54px)'),
+    finish: () => bannerFlash('FINISH HIM · MAC BLACKHOLED.', '#ffdf6b', 'radial-gradient(ellipse at center, rgba(160,15,15,0.55) 0%, rgba(10,0,0,0.94) 78%)', '0 0 16px #ff2e2e, 0 0 44px #8b0000'),
+    '88mph': () => bannerFlash('88 MPH · FLUX CAPACITOR ARMED.', '#8ef6ff', 'radial-gradient(ellipse at center, rgba(255,140,0,0.45) 0%, rgba(4,16,32,0.92) 78%)', '0 0 16px #ff8c00, 0 0 40px #00d8ff'),
   };
   // Expose buffer to the console so you can inspect state at any time:
   //   window.__sanctumBuffer   → last ~8 typed letters
@@ -142,6 +144,8 @@
 
   const onKey = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.key.length !== 1) { buffer = ''; return; }
     buffer = (buffer + e.key.toLowerCase()).slice(-8);
     for (const word in WORD_TRIGGERS) {

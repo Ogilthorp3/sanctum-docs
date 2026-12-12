@@ -12,7 +12,8 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Le Sanctum',
-			description: 'Your haus, wittily managed.',
+			description:
+				'Private Apple Silicon AI OS. 66 Lean 4 theorems, 31 notarized Rust daemons, 2 signed macOS TCC doors, and post-quantum cryptography across the board.',
 			logo: {
 				light: './src/assets/sanctum-logo-light.svg',
 				dark: './src/assets/sanctum-logo-dark.svg',
@@ -83,7 +84,8 @@ export default defineConfig({
 					tag: 'meta',
 					attrs: {
 						property: 'og:image:alt',
-						content: 'Le Sanctum: Your haus, wittily managed.',
+						content:
+							'Le Sanctum: Private Apple Silicon AI OS. 66 Lean 4 theorems, 31 notarized Rust daemons, 2 signed macOS TCC doors, post-quantum across the board.',
 					},
 				},
 				{
