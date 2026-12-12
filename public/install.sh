@@ -11,6 +11,11 @@
 # ╚══════════════════════════════════════════════════════════════════════╝
 set -euo pipefail
 
+# Wrap entire installer in main() so `curl -fsSL https://sanctum.run/install.sh | bash`
+# parses the full script into memory before any child process (brew, sudo, installer)
+# can consume unread script bytes from stdin.
+main() {
+
 WORK_DIR=""
 cleanup() {
     if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
@@ -225,8 +230,8 @@ if command -v sanctum &>/dev/null; then
     INSTALLED_VERSION=$(sanctum --version 2>/dev/null || echo "?")
     ok "sanctum-cli already installed ($INSTALLED_VERSION)"
     say "Checking for latest sanctum-cli via Homebrew…"
-    brew update >/dev/null 2>&1 || true
-    brew upgrade ogilthorp3/sanctum/sanctum-cli >/dev/null 2>&1 || true
+    brew update </dev/null >/dev/null 2>&1 || true
+    brew upgrade ogilthorp3/sanctum/sanctum-cli </dev/null >/dev/null 2>&1 || true
     UPDATED_VERSION=$(sanctum --version 2>/dev/null || echo "$INSTALLED_VERSION")
     SANCTUM_VER_CLEAN="${UPDATED_VERSION#sanctum }"
     ok "sanctum-cli current ($UPDATED_VERSION)"
@@ -237,7 +242,7 @@ else
     detail "Source:      https://github.com/Ogilthorp3/sanctum-cli"
     detail "License:     FSL-1.1-Apache-2.0 (source-available)"
     printf "\n"
-    if ! brew install ogilthorp3/sanctum/sanctum-cli; then
+    if ! brew install ogilthorp3/sanctum/sanctum-cli </dev/null; then
         report_install_step "cli_failed"
         fail "Homebrew install of sanctum-cli failed."
         detail "Share what broke: https://github.com/Ogilthorp3/sanctum-cli/issues/new?template=beta_feedback.yml"
@@ -521,3 +526,6 @@ detail "Quick start:  https://sanctum.run/getting-started/quick-start/"
 detail "Architecture: https://sanctum.run/architecture/overview/"
 detail "Source:       https://github.com/Ogilthorp3/sanctum-cli"
 printf "\n"
+}
+
+main "$@"
