@@ -30,9 +30,10 @@ Promises in Python break under concurrency. Every safety invariant lives inside 
 
 | # | Door Verb | Kernel / C Invariant | Failure Code |
 |---|---|---|---|
-| 1 | `POST /v1/quarantine` | Recomputes mandatory `X-Sanctum-Sha256` on an `O_NOFOLLOW` fd; verifies optional `X-Sanctum-Dup-Of` survivor on a distinct `(st_dev, st_ino)`; rejects `SF_DATALESS`, `.icloud` stubs, and `nlink > 1` hardlinks; fsyncs `door/cleanup-journal.jsonl` before and after `renameatx_np(RENAME_EXCL)`; rolls back on post-rename inode swap | `409 sha_mismatch`, `dup_mismatch`, `same_inode`, `dataless`, `hardlink` |
-| 2 | `POST /v1/restore` | Takes only `X-Sanctum-Audit-Id` (`q-...`); reads the authoritative original path and expected SHA-256 exclusively from `door/cleanup-journal.jsonl`, recreates pruned parent directories safely, and restores via `RENAME_EXCL` | `409 already_restored`, `sha_mismatch`, `exists` |
-| 3 | `POST /v1/rmdir` | Calls `unlinkat(..., AT_REMOVEDIR)` strictly below the seven organized trees; refuses top-level roots, `_Archive/_Trash`, hidden dotdirs, symlinks, non-empty directories, and directories modified within the last 600 seconds | `409 not_empty`, `too_young`, `403 forbidden_path` |
+| 1 | `POST /v1/quarantine` | Verifies `X-Sanctum-Sha256` on an `O_NOFOLLOW` fd, rejects dataless/hardlinks, fsyncs journal, atomic `RENAME_EXCL` | `409 sha_mismatch`, `dataless`, `hardlink` |
+| 2 | `POST /v1/restore` | Takes only `X-Sanctum-Audit-Id`, reads original path and SHA-256 from journal, restores via `RENAME_EXCL` | `409 already_restored`, `sha_mismatch`, `exists` |
+| 3 | `POST /v1/rmdir` | Empty-dir-only `unlinkat(AT_REMOVEDIR)` under the 7 trees; enforces 600s cooldown, refuses roots/dotdirs/symlinks | `409 not_empty`, `too_young`, `403 forbidden_path` |
+| 4 | `POST /v1/purge-trash` | Gate A verified duplicates only: dual held-fd SHA-256 vs journal + live `dup_of`, pins survivor, 2,000/hr quota | `403 no_dup_proof`, `409 survivor_pinned`, `dup_active` |
 
 A C-level sliding-window rate cap stops runaway agents cold at 100 mutations per 60 seconds (`429 rate_limited`). Requests carrying `X-Sanctum-Stat-Detail: 1` return `mtime`, `nlink`, and `dataless` status via `fstatat(..., AT_SYMLINK_NOFOLLOW)`, letting dry-run scans skip evicted cloud stubs without waking iCloud downloads.
 
@@ -46,7 +47,23 @@ We signed `Sanctum Backup.app` with the live Developer ID team requirement and i
 
 Then we pointed the broom at `Real-Estate/Chalet/Dossier`. Out of 12 files, `scan` hashed only the 6 same-size candidates and ranked all 3 top-level canonical PDFs ahead of their nested copies. With `--apply`, the door quarantined 11.3 MB of verified duplicates under audit IDs `q-20261213T191138Z-36812-1` through `-3`. All 9 canonical files stayed untouched. All 3 newly emptied folders stepped straight into the 600-second cooldown gate.
 
-Every suite passed against the real compiled C door binary: `make test` in `sanctum-backup-app`, `112/112` tests in `icloud-organizer`, and `3/3` end-to-end suites in `test_icloud_cleanup.py`.
+Every suite passed against the real compiled C door binary: `make test` in `sanctum-backup-app`, `112/112` tests in `icloud-organizer`, and `6/6` end-to-end suites in `test_icloud_cleanup.py`.
+
+## Postscript: reclaiming 10.0 GB without Finder
+
+Pointing `scan` across all seven organized trees (3,630 files) caught two surprises before `--apply` touched a byte. A duplicate audio archive and copy-suffixed PDFs totaled 10.01 GB.
+
+Dry-run also exposed five live ranking bugs: zero-byte logs pairing with empty documents, parent folder collision suffixes (`folder 2`), `_Archive/Unsorted` outranking structured trees, extensionless copies beating named spreadsheets, and automated Plaid and IBKR sync pointer directories.
+
+We fixed all five guards. Then `--pace` rate-window batching quarantined all 1,043 remaining duplicates cleanly under the 100-per-minute door cap, leaving zero duplicates across 2,568 files. One gap remained. Reclaiming the 10.01 GB sitting inside `_Archive/_Trash/2026-12-13/` still required opening Finder.
+
+A second seven-seat Jedi Council deliberation closed that gap without opening an `rm -rf` hole. `Ogilthorp3/sanctum-backup-app` PR #11 added `POST /v1/purge-trash` strictly for verified duplicates (Gate A), while keeping non-duplicate purges completely off the agent token (`403 no_dup_proof`):
+
+1. **Dual held-fd proof:** C walks both the trashed file and its journaled `dup_of` survivor outside `_Archive/_Trash/` with `O_NOFOLLOW`, holds both descriptors open, checks `S_ISREG`, `nlink == 1`, non-`SF_DATALESS`, and distinct `(st_dev, st_ino)`, streams SHA-256 through both descriptors against `cleanup-journal.jsonl`, and re-checks inode, size, link count, and `ctime` immediately before `unlinkat`.
+2. **Permanent survivor pin and cycle guard:** Every completed purge writes a `purged` journal line that permanently pins `dup_of` against future `/v1/quarantine` calls (`409 survivor_pinned`), closing the three-move attack where a compromised token purges a duplicate and later quarantines its survivor. Purging against a `dup_of` that is itself an active quarantine source fails with `409 dup_active`.
+3. **Dedicated Gate A quota and date-folder cleanup:** Verified-duplicate purges carry a separate 2,000-per-hour quota so bulk reclamation never loosens `/v1/quarantine`, and `/v1/rmdir` removes an empty `_Archive/_Trash/YYYY-MM-DD` date directory once its active journal count reaches zero (`409 trash_active` otherwise).
+
+In live execution on `manoir`, `sanctum-icloud-cleanup purge-trash --date 2026-12-13 --apply` hashed 20.02 GB across held descriptors, purged all 1,046 verified duplicates in 52 seconds with zero skips, removed `_Archive/_Trash/2026-12-13`, and left `_Archive/_Trash` empty. Zero Finder windows opened.
 
 ## Lineage
 
