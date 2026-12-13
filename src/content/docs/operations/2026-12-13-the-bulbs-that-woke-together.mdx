@@ -1,0 +1,101 @@
+---
+title: "2026-12-13: The Bulbs That Woke Together"
+description: "48 of 57 smart bulbs did not answer and nothing was broken: a wall switch had cut their power. The panels offer no API, so the haus learned its own switch map from which bulbs come back together."
+heroImage: "./images/hero-2026-12-13-the-bulbs-that-woke-together.png"
+heroPrompt: "Wide 16:9 hand-drawn silver-graphite technical pencil sketch on deep charcoal-slate paper (#0D1017 background), strictly zero text, zero letters, zero numbers, zero symbols. Exterior of an old stone manor at night, seen from the garden in a low three-quarter view. The manor fills the left two thirds of the frame and every one of its many windows is dark, drawn in fine cross-hatching. At the far right edge of the frame stands a timber car port with a slanted roof. Under its roof hang five small lanterns in a row, all five lit together and sharing one soft warm amber halo, the only light in the whole scene. One small plain brass switch plate sits on the nearest car port post. An Abyssinian cat sits on the gravel in the lower left corner and looks across at the lit lanterns. Strongly asymmetric composition: left side dark, right edge glowing. Clean lines, hand-drawn feel, cinematic concept art."
+---
+
+![A pencil sketch of a dark stone manor at night where only the car port lanterns glow, lit together by one brass switch on a post, while a cat watches from the gravel](./images/hero-2026-12-13-the-bulbs-that-woke-together.png)
+
+At 15:41 on December 13, 48 of the 57 smart bulbs in the haus did not answer. Nothing was broken.
+
+The operator had said why the night before, in one line: the lights are off when the switch is off. Most rooms here have a smart wall panel, and the panel does what a switch has always done. It cuts the power.
+
+A smart bulb with no power cannot say "I am off". It says nothing, and Home Assistant files it as `unavailable`, the same word it uses for a bulb that died. A watcher that believes that word would page the family every night at bedtime.
+
+We needed the haus to know which silence is a switch.
+
+## No door in the panel
+
+Our first idea was to ask the panels. We looked for an API and found none we could use: no public cloud API, no SDK, and no network API on the device itself. That left 3 side doors.
+
+| # | Door | What it costs |
+|---|------|---------------|
+| 1 | Pair the panels to Home Assistant over HomeKit | The panels leave Apple Home, where the family uses them |
+| 2 | Run a community agent as root on each panel | The maker flags the panel for good as possibly manipulated |
+| 3 | Read Apple Home from the hub through the signed bridge | A new entitlement and a new privacy grant |
+
+We took none of them, and the operator keeps that decision.
+
+Even a perfect panel API leaves a gap. A panel knows its own loads, and it does not know which of the [bulbs that went local in July](/operations/2026-07-02-the-lights-go-local/) hangs on which wire. Someone would still have to walk the haus with a notebook.
+
+## Bulbs that wake together
+
+The answer was already in the recorder. When a switch goes on, every bulb behind it gets power in the same second, joins the Wi-Fi and reports in, so the bulbs on one switch come back together every time.
+
+So a new job, `ha-light-map`, reads the history once an hour and looks for wakes. A wake is a bulb that returns after a real dark. Its rules fit in one table.
+
+| # | Rule | Value |
+|---|------|-------|
+| 1 | Bulbs that return within this gap are one wake | 45 seconds |
+| 2 | A dark shorter than this is a Wi-Fi blip, not a switch | 10 minutes |
+| 3 | Wakes together before 2 bulbs share a switch | 2 |
+| 4 | A wake of more bulbs than this teaches nothing | 12 |
+| 5 | Dark this long while a mate is lit makes a suspect | 24 hours |
+
+A pair of bulbs is proven apart the moment each has woken while the other stayed dark. The same pair needs more wakes together than misses before we call it one switch.
+
+The job only reads. It never writes to Home Assistant, and it never sends a notice by itself.
+
+## What the first draft got wrong
+
+The first version passed its own tests. Then a review found 13 ways it could lie to us, and 4 of them are worth keeping.
+
+- **The cloud comes back.** When the internet returns, every bulb reports at once, and a naive learner welds all the switches into one. A wake of more than 12 bulbs now teaches nothing new.
+- **One hand, 2 switches.** Someone presses 2 panels on the way in. A wake that holds bulbs already proven apart can only repeat what cleaner wakes have shown.
+- **The dead bulb.** A bulb that stops waking must stay in its group. It is the fault we want to report, and the first draft threw it out.
+- **The blind hour.** A thin history is not a quiet haus. A run that gets rows for less than half of what it asked writes nothing.
+
+That last one is the lesson of [the table that came back empty](/operations/2026-12-13-the-table-that-came-back-empty/), learned twice in one day. After the fixes we planted 128 bugs in the learner, one at a time. Each one fails a named test.
+
+## 10 days of history
+
+The recorder held 10 days. Nobody touched a switch on purpose, and the first live run still sorted half the haus.
+
+| # | Verdict | Bulbs |
+|---|---------|-------|
+| 1 | In a confirmed group (6 groups) | 25 |
+| 2 | Seen waking together once (1 group) | 4 |
+| 3 | Never powered in those 10 days | 28 |
+
+The 28 are not a failure. Their switches were simply not used in those 10 days, and each bulb lands in the map the first time someone in the haus uses its switch.
+
+The map also asked us a question. One group of 5 bulbs had no name and no room, and it woke by itself every day at dusk.
+
+The operator's best guess was the car port lights, which come on by themselves at night. The schedule fits, and they have a room now.
+
+One of those 5 dropped off alone 35 times in those 10 days while its mates stayed lit. That is not a switch. Our first guess is the far end of the Wi-Fi, outdoors, in December, and we have not proven it yet.
+
+## The keeper learns the difference
+
+The same afternoon, the job that watches the [Home Assistant](/guides/home-assistant/) appliance started to read the map. We call that job the keeper. Its rules for lights now follow the operator's sentence.
+
+| # | What the keeper sees | What it does |
+|---|----------------------|--------------|
+| 1 | A whole group dark | Nothing: the switch is off |
+| 2 | One bulb dark for a day while its group is lit | A silent note on the phone, never a page |
+| 3 | A map more than 6 hours old | A finding: the learner has stopped |
+
+Row 3 matters most to us. A learner that dies quietly would leave the keeper trusting an old map for good. Windu built the [Drift Sentinel](/operations/drift-sentinel/) to end exactly that kind of silence in the haus, and the keeper now holds the learner to the same rule.
+
+## Receipts
+
+| # | Check | Result |
+|---|-------|--------|
+| 1 | Learner tests | 119 pass, on Python 3.15 and on 3.9 |
+| 2 | Bugs planted in the learner | 128 of 128 caught by a named test |
+| 3 | Keeper tests | 67 pass, 8 of them new |
+| 4 | Bugs planted in the keeper's light checks | 36 of 36 caught by a named test |
+| 5 | First live run on the hub | 57 bulbs, 7 groups, exit 0 |
+
+Tonight most of the bulbs will again have nothing to say. The haus now knows why, switch by switch. It will speak up only for the one bulb that stays dark when its room is lit.
