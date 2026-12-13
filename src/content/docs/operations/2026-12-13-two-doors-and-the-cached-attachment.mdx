@@ -1,0 +1,73 @@
+---
+title: "2026-12-13: Two Doors and the Cached Attachment"
+description: "How we bridged read-only Apple Mail attachments to a create-only iCloud intake door without expanding Full Disk Access, automated IMAP cache hydration through LaunchServices instead of AppleScript, and grounded multi-site spatial world models in SHA-256 plan provenance."
+heroImage: "./images/hero-2026-12-13-two-doors-and-the-cached-attachment.jpg"
+heroPrompt: "Wide 16:9 hand-drawn silver-graphite architectural pencil sketch on deep charcoal-slate paper (#0D1017 background) with strictly zero text, zero letters, zero numbers, zero symbols: Inside a quiet mountain draftsman's archive chamber, two distinct heavy timber-and-steel vault doors sit on opposite sides of a central drafting table, separated by a narrow stone channel so they never touch directly. On the left, a bronze-hinged read-only mail sorting gate glows softly with a localized electric teal (#00D8E6) rim halo, releasing folded translucent envelopes and rolled architectural blueprints onto a brass conveyor trough. On the right, a separate iron drop-slot safe marked only by a warm amber (#F59E0B) seal halo receives a single rolled blueprint tube through a one-way chute that cannot open outward. Across the central oak drafting table lies an unfolded isometric cutaway sketch of a timber-frame mountain cabin with brass calipers, a plumb bob, and a wax cryptographic signet stamp."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Silver-graphite architectural sketch on dark slate paper showing two separated vault doors across a draftsman's table: a teal-lit read-only mail sorting gate on the left feeding rolled blueprints toward an amber-lit one-way drop chute on the right, with a cutaway cabin sketch and brass calipers on the oak workbench](./images/hero-2026-12-13-two-doors-and-the-cached-attachment.jpg)
+
+The floor plan was right there in the Envelope Index. Not a single byte was readable.
+
+[Jocasta](/agents/jocasta/) could see the attachment name from an old email, yet every shell process on `manoir` stopped at macOS's Full Disk Access wall. Granting FDA to the terminal would have fixed it in ten seconds. [Windu](/agents/windu/) would have flagged that shortcut red inside the hour.
+
+On a host that runs autonomous agents, broad shell privilege is a non-starter. No Python script, no terminal host, and no backup daemon gets Full Disk Access. So we built the pipeline across two separated signed doors, then ran straight into Apple Mail's quietest trap: IMAP stubs that sit empty on disk until Mail wakes up and fetches them.
+
+## Two doors that never share a key
+
+[SanctumBridge](/architecture/sanctum-bridge/) already holds the single Full Disk Access grant (`haus.sanctum.bridge`, `FDA=2`) on `manoir`. It serves read-only queries on `127.0.0.1:4444`. `Sanctum Backup.app` runs completely separate (`haus.sanctum.backup`, `FDA=0`). Its Unix socket (`door.sock`) only sees pinned subdirectories inside iCloud Drive.
+
+Keeping those roles in two distinct Developer ID bundles splits the blast radius clean down the middle. A bug in the mail reader cannot touch iCloud. A bug in the archiver cannot read `~/Library/Mail`.
+
+[Yoda](/agents/yoda/) demanded a live tripwire before we shipped a single binary. Every run of `sanctum-mail-fetch doctor` reads `/bridge/permissions` and fails red if `haus.sanctum.backup` ever acquires Full Disk Access (`auth_value = 2`). Both repos merged to `main` and deployed root-owned:
+
+| # | Signed Door | TCC Scope | New Surface | Security Invariant |
+|---|---|---|---|---|
+| 1 | `Sanctum Bridge.app` (`Ogilthorp3/sanctum-bridge@d115ee3`) | `FDA=2` (read-only) | `POST /bridge/mail-emlx`, `POST /bridge/mail-attachment` | Caller supplies only `rowid` and `attachment_id`; per-component `lstat`, `O_NOFOLLOW`, `fstat` `nlink === 1`, `X-Sanctum-Sha256` |
+| 2 | `Sanctum Backup.app` (`Ogilthorp3/sanctum-backup-app@31fef80`) | `FDA=0` (never granted) | `real-estate` (read-only `/v1/read`) and `real-estate-intake` (create-only `/v1/create`, `/v1/mkdir`) | Mandatory `X-Sanctum-Sha256`, atomic `RENAME_EXCL` (`HTTP 409` on collision), zero overwrite or delete |
+
+Between the two doors sits `~/.sanctum/bin/sanctum-mail-fetch`. It pulls bytes from Bridge, verifies `X-Sanctum-Sha256`, streams them into `real-estate-intake`, and reads the file back through `real-estate` to confirm an exact match on disk.
+
+## Breaking the `HTTP 409 not_downloaded` wall without AppleScript
+
+Six chalet documents archived on the first pass. Three older ones came back `HTTP 409 not_downloaded`.
+
+Apple Mail had indexed their filenames in `Envelope Index` and written `.partial.emlx` stubs to disk. The actual PDFs still lived only on the IMAP server.
+
+An `osascript` snippet could have ordered Mail to save the attachments. Windu and Yoda both forbid raw Mail AppleScript from shell tools. Automation TCC prompts attach to whichever terminal runs `osascript`, opening a side door that breaks One Door discipline.
+
+The answer was sitting in the first twenty lines of every `.partial.emlx` stub that SanctumBridge returned. Each stub carries the original RFC-5322 `Message-ID` header. And macOS registers `message://` natively through LaunchServices, with zero AppleScript and zero Automation TCC prompts:
+
+1. On `HTTP 409 not_downloaded`, `sanctum-mail-fetch` fetches the `.partial.emlx` through `/bridge/mail-emlx`.
+2. It unfolds the header block, extracts the angle-bracket `Message-ID` (handling stray legacy prefixes like Outlook's leading semicolon), and validates it against a strict allowlist.
+3. It runs `/usr/bin/open -g "message://%3C<encoded-id>%3E"` in the background without stealing focus.
+4. Apple Mail receives the LaunchServices event, pulls the missing MIME parts over its existing IMAP session, and caches them locally in four to six seconds.
+5. `sanctum-mail-fetch` polls `/bridge/mail-emlx` until `on_disk` turns true, confirms two consecutive `/bridge/mail-attachment` SHA-256 digests match, and completes the create-only archive.
+
+<Aside type="tip" title="Verify digest stability after hydration">
+On multi-megabyte PDFs, Mail can expose a filename inside `Attachments/` moments before the final flush finishes. Checking two identical `X-Sanctum-Sha256` headers across a short settle wait ensures the intake door only ever receives complete bytes.
+</Aside>
+
+Four seconds after LaunchServices fired, a cold 2021 room scan PDF materialized on disk. No clicks. No AppleScript. No new TCC row.
+
+## Refuse-to-guess spatial truth across two properties
+
+Every verified dossier feeds `~/.sanctum/bin/haus-spatial`. That canonical 2.5D scene graph lets [Jocasta](/agents/jocasta/) and [Yoda](/agents/yoda/) reason about rooms, floors, and heating zones across both the primary haus and the mountain chalet.
+
+The validator enforces two hard boundaries:
+
+- **Refuse to guess:** Any room marked `schematic_pending_plans` must keep `bbox_m: null` and `provenance: null`. The build fails if an agent fabricates `(x, y)` coordinates before scaled CAD plans or a full-building LiDAR scan arrive.
+- **Exclusive entity ownership:** Every Home Assistant entity (including all seven NuHeat radiant floors across the estate) belongs to at most one site. Shared-cloud integrations can never trigger cross-site false alerts.
+
+The newly archived inspection report and room scan overturned an early guess right away. The bedrooms were not upstairs. The upper level is an open cathedral mezzanine loft, while both closed bedrooms sit on the walkout lower level (`11'9" x 10'`, `7'6"` ceiling on the scanned kids room). The model absorbed every verified dimension and `file_sha256` receipt while keeping `bbox_m` honestly gated at `null` until a full-building RoomPlan scan locks the coordinate frame.
+
+## Lineage
+
+- [SanctumBridge](/architecture/sanctum-bridge/) : the FDA-holding loopback proxy now serving jailed `/bridge/mail-emlx` and `/bridge/mail-attachment` routes (`d115ee3`)
+- [TCC Identity Anchors](/architecture/tcc-identity-anchors/) : why stable Developer ID bundle identities keep `haus.sanctum.bridge` and `haus.sanctum.backup` isolated across upgrades
+- [2026-12-09: Two Signed Bridges, Zero Python Grants](/operations/2026-12-09-two-signed-bridges-zero-python-grants/) : the original One Door TCC architecture that retired direct shell database access
+- [2026-12-13: The Clock That Waits for Sunday](/operations/2026-12-13-the-clock-that-waits-for-sunday/) : the companion Saturday-night hardening pass on `manoir`
+
+All `9/9` checks in `sanctum-mail-fetch doctor` pass, all `15/15` spatial and One Door tests stay green, and every floor plan that was once locked inside a silent Envelope Index row now crosses two doors into the estate archive on demand.

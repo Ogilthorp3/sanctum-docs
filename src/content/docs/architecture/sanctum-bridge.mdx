@@ -29,6 +29,17 @@ Content-Type: application/json
 
 Returns `{"rows": [...], "count": N, "elapsed_ms": M}` or `{"error": "..."}`. SELECT and PRAGMA only: anything that mutates data is rejected at the server, not at the database, and every call is logged with `consumer` and `store`. The bridge is read-only and Bearer-authenticated by construction.
 
+For Apple Mail attachments, the bridge exposes two jailed, read-only endpoints (`Ogilthorp3/sanctum-bridge@d115ee3`):
+
+```http
+POST /bridge/mail-emlx        {"rowid": 282597}
+POST /bridge/mail-attachment  {"rowid": 282597, "attachment_id": "4"}
+```
+
+Callers pass only the Envelope Index `rowid` and `attachment_id`, never a filesystem path. The server resolves the message inside canonical `~/Library/Mail/V<n>/` with per-component `lstat` (refusing symlinks and foreign owners), opens the leaf with `O_RDONLY | O_NOFOLLOW`, checks `fstat` device/inode and `nlink === 1` against TOCTOU races, caps responses at `32 MiB` (`.emlx`) and `64 MiB` (binary attachment), and returns `X-Sanctum-Sha256` alongside the raw stream. When an older IMAP attachment is still an uncached remote stub, `/bridge/mail-attachment` returns `HTTP 409 not_downloaded`.
+
+The client CLI (`~/.sanctum/bin/sanctum-mail-fetch`) handles `HTTP 409 not_downloaded` automatically without AppleScript or Automation TCC grants: it reads the RFC-5322 `Message-ID` header from the `.partial.emlx` already served by `/bridge/mail-emlx`, invokes macOS LaunchServices in the background (`/usr/bin/open -g "message://%3C...%3E"`), polls until the attachment lands on disk with a stable SHA-256 digest, and archives the verified bytes into iCloud through the separate non-FDA `Sanctum Backup` create-only door (`real-estate-intake`, `RENAME_EXCL`, mandatory `X-Sanctum-Sha256`).
+
 ```http
 GET /health
 ```
