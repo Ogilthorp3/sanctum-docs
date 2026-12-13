@@ -1,0 +1,67 @@
+---
+title: "2026-12-13: The Table That Came Back Empty"
+description: "A new sentinel read an empty port table for its first hour, and the cause was the Python it ran under. Plus 629 refused handshakes that were a port check, a test suite that wrote into the live tree, and three binaries that named their builder."
+heroImage: "./images/hero-2026-12-13-the-table-that-came-back-empty.png"
+heroPrompt: "Wide 16:9 hand-drawn silver-graphite technical pencil sketch on deep charcoal-slate paper (#0D1017 background), strictly zero text, zero letters, zero numbers, zero symbols. A night watch room high in a stone harbor tower. On a long drafting table, two round brass lenses on small stands project two discs of light onto the paper: the left disc is completely blank, the right disc is dense with tiny moored boat silhouettes copied from the harbor visible through the arched window. In the background, a heavy riveted vault door with a small iron ring knocker caught mid-swing. One soft amber halo glows on the full disc only. Clean lines, hand-drawn feel, cinematic concept art."
+---
+
+![Pencil sketch of a stone tower watch room at night: two brass lenses project discs of light onto a drafting table, the left one blank and the right one full of tiny boat shapes from the harbor outside, beside a vault door whose iron knocker is caught mid-swing](./images/hero-2026-12-13-the-table-that-came-back-empty.png)
+
+At 01:01 the newest watcher on the hub finished its first run and had nothing to say. That sounds like good news. It was not.
+
+The listener inventory reads every listening TCP port, compares it with a list of known services and flags the strangers. An empty report can mean "no strangers" or "I saw nothing". Ours meant the second. Telling those two apart is the whole job of a sentinel, so we stopped everything else and found out why.
+
+## The empty table
+
+The sentinel asks `netstat -anv -p tcp` for the table, the same command the inventory script has used since December 10. Under launchd it got exit code 0, no error, and zero bytes. From a terminal, the same command printed 127 listeners.
+
+The easy story was memory pressure: the hub had been swapping all evening. We tested the parent process instead, with four probes in ten minutes:
+
+| # | netstat started below | Under launchd | From a terminal |
+|---|---|---|---|
+| 1 | Homebrew Python 3.15.3, directly | empty | empty |
+| 2 | Homebrew Python, through `/bin/sh` | empty | empty |
+| 3 | Homebrew Python, through `posix_spawn` | empty | empty |
+| 4 | `/bin/sh`, or Apple's `/usr/bin/python3` | 127 listeners | 127 listeners |
+
+Memory pressure did not empty these tables. A netstat started below Homebrew Python 3.15.3, as its child or its grandchild, returns an empty table and calls it success. The same minute, without that ancestor, the full table prints. Later that night we ran the three side by side, five times within two seconds: 127 listeners from netstat alone, none below Homebrew Python, 127 below Apple's Python. We have not found the mechanism inside macOS yet. We found the boundary, and a boundary is enough to build a fix on.
+
+The fix is small on purpose. The scheduled job now starts as `/bin/sh`. The shell writes the table into a private temporary file (mode 0600, deleted on exit) and hands that file to the Python sentinel with `--netstat-file`. If no temporary file can be made, the sentinel runs its own netstat, and the rule it already had still holds: an empty table is "unknown", exit 3, never "all clear". The first judged run, at 01:11, named three listeners on the loopback address that the known list does not cover yet. The sentinel stays in shadow mode, judging without paging, until they are settled.
+
+There is a second lesson. Older notes in the vault blame empty netstat output on memory pressure. Some of them may describe this instead, so we said so to every session, with the one other tool we know reads netstat from Homebrew Python. Not all of them, though. At 03:35 the same night, with the hub at its memory warning level, every netstat came back empty for about twenty seconds, whatever its parent, and then the full table returned. Two causes can empty the same table. That is why the sentinel calls an empty table "unknown" whatever the cause, and pages once after six blind hours in a row.
+
+## 629 refusals that were a knock
+
+Since [December 11](/operations/2026-12-11-hybrid-only-doors-and-every-node-in-lockstep/), every TLS door on the hub accepts only the hybrid X25519MLKEM768 key exchange. The terminator in front of the command center writes a warning for each handshake it turns away. By tonight it had written 657, all from the hub's own tailnet address.
+
+That looked like a broken client. Most of it was a port check. 629 of the 657 say `tls handshake eof`: every ten minutes, two TCP connections open a few hundred milliseconds apart and close before saying hello. At 02:04 we caught the sender in the act: our own watchdog. Its health check runs the dashboard's liveness probe, then its readiness probe, and both are `nc -z`, a connect and a close. A port check cannot be refused, because it never asks for anything. The real refusals were 28. Most came in pairs from our own daily posture probe, which sends a TLS 1.2 hello and a classical-only hello on purpose and expects both to bounce. Six were classical attempts on the evening of the 11th, while the switch was being proven.
+
+The lesson went straight into the brain, whose mutual-TLS listener is getting the same connection log as the terminator and the proxy. It calls a handshake "refused" only when rustls says the client's offer is incompatible: no common key-exchange group, or no TLS 1.3. A client that hangs up is counted and logged at debug level. A test pins the difference: on a hybrid-only listener, a bare connect-and-close must count as a failed handshake and never as a refusal. The listening line also gains `connection_log=true`, so the posture probe can tell "no classical callers" from "this build does not log them yet".
+
+## The test suite that wrote to the live tree
+
+The screen-time suite had a quieter leak. Seventeen of its tests run the device reconciler, and the reconciler saves a small drift-state file. The test fixture redirected every path but that one. So each run of the suite overwrote the live file with test data, owned by the operator account with mode 0600. The daemon runs as another account and could not read it at its next start. Eight warnings since November 30 said so, and nobody was listening.
+
+The fix redirects that path in the fixture. A guard goes further: if a test makes the module write into the real `~/.sanctum` tree, the write is refused before a byte lands, and the test goes red. We proved the guard the hard way: with the guard on and the redirect off, the 17 tests that tried to write the live file all went red, and the file kept its owner and its timestamp. With both on, the full suite passed: 1,264 tests.
+
+## Binaries that named their builder
+
+A public binary should not carry the build machine's home directory. Three of ours did, as fallbacks for a missing `HOME`: a pager-token path in the brain and in the proxy, and a status-stamp path in the Firewalla bridge. Each now asks the operating system for the home directory at run time. On the hub the files stay the same. A source scan found 45 more such paths in 15 shipped crates. By morning all 15 had the same fix, in four batches, each checked against the account its service runs as. A service that cannot do its job without a home directory now stops at start-up and says why. The one that runs as root reads its paths from its service file and from the user at the console.
+
+A check in the build now keeps them from coming back. It counts every home path left in the code, file by file. The count can only go down. Its first version said "ok" about code it had not read: an independent review planted 11 home paths, and it counted 1. The version that shipped stops parsing the code and counts every one. Its first full count found one more kind of leak: a program that compiled the path of its own source folder into itself through a Rust macro, which path remapping does not rewrite. That program now takes the folder on its command line. The count went from 96 to 43 overnight. None of the 43 is in shipped code: they sit in tests, comments and development tools.
+
+The tests taught us one more thing. In Rust, an empty `HOME` is not a missing one: the standard library treats it as unset and asks the system's user database. A test that empties `HOME` never reaches the code for "no home directory". Our first batch's error messages said otherwise, and the next batch corrected them. The tests now point `HOME` at an empty folder instead.
+
+## Receipts
+
+| # | Change | Proof |
+|---|---|---|
+| 1 | Listener sentinel takes the table through `/bin/sh` | 53 sentinel checks and 54 inventory checks pass; first judged run at 01:11 |
+| 2 | Brain connection log, real refusals only | 10 module tests, 5 mutants killed; all 6 CI checks green on the hub; install pending |
+| 3 | Screen-time suite stays out of the live tree | 1,264 passed, 5 skipped, 1 expected failure |
+| 4 | Posture probe reads the brain's lines once a build logs them | 74 checks pass; the old script fails the 3 new ones |
+| 5 | Three defaults now read the home directory at run time | brain, proxy and bridge tests green on the hub |
+| 6 | A check that keeps home paths out of the code | counts all 11 planted paths; 20 of 20 mutants caught; 96 hits down to 43 |
+| 7 | All 15 crates find the home directory at run time | each batch's tests green on the hub; 117 tests and the pager's 253 with an empty home folder |
+
+Two of tonight's findings looked like news and were not. The empty table did not mean "no strangers", and the 629 refusals were not refused clients. In both cases a tool wrote down more than it knew. So did our own new check, until a review caught it. Each fix makes the tool say only what it saw: "unknown" for an empty table, "refused" only for a refused offer. The brain's new log goes live at its next install, with [the Wizard](/agents/wizard/) at the keyboard.
