@@ -422,6 +422,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-13: The Bulbs That Woke Together', slug: 'operations/2026-12-13-the-bulbs-that-woke-together' },
 								{ label: '2026-12-13: The Page That Stopped Shouting', slug: 'operations/2026-12-13-the-page-that-stopped-shouting' },
 								{ label: '2026-12-13: The Broom Behind the Door', slug: 'operations/2026-12-13-the-broom-behind-the-door' },
 								{ label: '2026-12-13: The Table That Came Back Empty', slug: 'operations/2026-12-13-the-table-that-came-back-empty' },
