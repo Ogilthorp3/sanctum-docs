@@ -1,0 +1,64 @@
+---
+title: "2026-12-13: The Clock That Waits for Sunday"
+description: "Why all seven seats of the Jedi Council forbade unattended 2 AM macOS reboots on headless servers, how an explicit pending-update age SLA replaced a blunt boolean flag in Windu, and why Apple's stock SQLite needed an immutable URI fallback at midnight curfew."
+heroImage: "./images/hero-2026-12-13-the-clock-that-waits-for-sunday.jpg"
+heroPrompt: "Wide 16:9 archival cream fountain-pen ink-and-watercolor architectural illustration (#f8f5ec paper background) with strictly zero text, zero letters, zero numbers, zero symbols: A sunlit watchmaker's stone conservatory observatory overlooking a snowy river valley in crisp morning light. In the center stands a tall mahogany-and-brass regulator mechanism with an unnumbered brass dial, four glowing verdigris-teal glass beacons lit along its upper cornice, and a heavy brass safety latch holding a midnight strike hammer safely pinned back; beside it on an oak workbench, an open silver notebook computer glows softly under a warm amber brass lamp beside a clear glass sand hourglass and a bound leather ledger, while seven small carved stone owls sit in a quiet semicircle along the high arched stone window ledge above."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Archival cream ink-and-watercolor illustration of a sunlit stone observatory where a tall mahogany-and-brass regulator clock holds its midnight hammer pinned back behind a brass safety latch while four verdigris-teal security beacons glow above, an open silver laptop soaks beside a glass hourglass on an oak bench, and seven stone owls watch from the arched gallery](./images/hero-2026-12-13-the-clock-that-waits-for-sunday.jpg)
+
+One yellow lantern stayed lit on Saturday night. After we closed the [Firewalla `:1984` sidecar Catch-22](/operations/2026-12-12-the-gate-that-waited-for-a-knock/), [Windu](/agents/windu/)'s hourly doctor board still flagged `runtime_patch_level`: `AutomaticallyInstallMacOSUpdates` read `0` on `manoir`.
+
+The lazy fix was one `defaults write` away. Flip the boolean to `1` and take the green badge. Instead, we summoned all seven seats of the [Jedi Council](/architecture/council/). Every single seat (`7/7` attested across six model families) voted no.
+
+## Why a headless server is not a laptop
+
+On a laptop, an overnight macOS reboot is harmless. Somebody opens the lid at breakfast and signs in. A headless server in a router closet is different. It holds curfew enforcement, post-quantum mTLS gates, local MLX inference, and Home Assistant tunnels while the house sleeps:
+
+1. **Pre-login hangs block `gui/501`:** We already met the satellite version of this failure in November on the chalet ([field note](/operations/2026-11-22-the-manor-knocked-a-hundred-and-seventy-four-times/)). Even with automatic login enabled on `manoir`, macOS point releases periodically pause on new post-boot Setup Assistant panes before user LaunchAgents ever start.
+2. **Fast threat feeds never reboot the kernel:** Apple separates emergency threat data from full OS restarts. `CriticalUpdateInstall`, `ConfigDataInstall` (XProtect, Gatekeeper, MRT), `SplatEnabled` (Rapid Security Responses), and `AutomaticDownload` all run at `1` without rebooting the host.
+3. **Production should never be the canary:** Installing a fresh OS build on the primary server the first night Apple ships it turns the closet into the test bench.
+
+All seven seats converged on **Option C**. Keep `AutomaticallyInstallMacOSUpdates = 0` on headless `manoir` and `chalet`. Enforce all four non-reboot security pillars at `1`. Soak new macOS releases for 48 hours on the attended laptop first, and trade the blunt boolean check in Windu for a pending-update age SLA.
+
+## Measuring update age instead of stale plist flags
+
+Reading `/Library/Preferences/com.apple.SoftwareUpdate.plist` on `manoir` (`macOS 27.2.1`) showed why raw plist counters lie. `RecommendedUpdates` was empty and `/usr/sbin/softwareupdate --list --no-scan` returned `No new software available.` in `0.2` seconds, yet `LastUpdatesAvailable` still read `1` from an older scan.
+
+Cilghal caught the opposite trap too. What if `softwareupdated` stops scanning silently? Then `--list --no-scan` prints `No new software available.` forever while the machine drifts weeks behind Apple's catalog.
+
+We closed both traps in `windu-doctor.py` and `windu-threat-watch.py` (`sanctum-config@3d5cb74`):
+
+| # | Gate in `evaluate_macos_update_sla` | Source of Truth | Verdict Threshold | Action |
+|---|---|---|---|---|
+| 1 | Non-reboot security pillars | `com.apple.SoftwareUpdate.plist` + `com.apple.applicationaccess` | `WARN` / `RED` if any of `AutomaticDownload`, `CriticalUpdateInstall`, `ConfigDataInstall`, `SplatEnabled` is `0` | Auto-healed by `windu-threat-watch.py --patch-only` without flipping `AutomaticallyInstallMacOSUpdates` |
+| 2 | Background catalog freshness | `LastSuccessfulDate` / `LastSuccessfulMSUScanDate` via `plistlib` | `WARN` if last successful Apple catalog scan is `> 7` days old | Run `softwareupdate -l` and inspect `com.apple.softwareupdated` |
+| 3 | Pending regular macOS release | `softwareupdate --list --no-scan` + `FirstOfferDateDictionary` + `pending-macos-updates.json` | `OK` `< 7` days, `WARN` `>= 7` days, `RED` `>= 14` days | Soak on laptop for 48 hours, then install in the attended Sunday `10:00 EST` window |
+| 4 | Pending security-flagged OS update | Label or title matching `Security`, `Rapid Security`, `RSR`, or `CVE-` | `OK` `< 3` days, `RED` `>= 3` days | Run an immediate attended maintenance window |
+
+First-seen timestamps live in `pending-macos-updates.json`, isolated from Windu's main `state.json`. Hourly runs never clobber offer ages, and installed labels prune themselves automatically after reboot.
+
+## The midnight curfew footnote: Apple SQLite and WAL headers
+
+We ran the live doctor check at `00:05 EST`, right inside active night curfew. `runtime_patch_level` turned green at once. Then `device_quarantine` blinked yellow on a curfew-paused handheld console.
+
+The culprit sat at the seam of Saturday afternoon's [Apple `/usr/bin/python3` migration](/operations/2026-12-12-the-gate-that-waited-for-a-knock/). During curfew, `load_verified_curfew_macs` requires three independent sources to agree before trusting an auto-adopted MAC pause: `paused_macs` in `usage.db`, a system `curfew` row in `holds`, and active curfew state on `/screen/status`.
+
+Homebrew Python ships SQLite `3.50+`. Apple's `/usr/bin/python3` links the system `libsqlite3.dylib`. After a clean WAL checkpoint unlinked `usage.db-wal` and `usage.db-shm` while leaving WAL version bytes (`0x02 0x02` at header offsets `18..19`) set, Apple's SQLite rejected `file:usage.db?mode=ro` with `sqlite3.OperationalError: unable to open database file`.
+
+The fix took twelve lines. `load_verified_curfew_macs` tries `file:<path>?mode=ro` first so live `-wal` frames win whenever a writer holds the WAL open, then falls back on `sqlite3.OperationalError` to `file:<realpath>?immutable=1`. We locked the exact binary case into `test_windu_security.py` by writing `0x02 0x02` into bytes `18..19` of a temporary SQLite file inside a `0555` folder (`48/48` unit tests green on both Apple and Homebrew Python).
+
+<Aside type="tip" title="Test the exact runtime that launchd executes">
+Moving a sentinel from Homebrew Python to Apple's `/usr/bin/python3` changes more than XNU socket permissions. It swaps `libsqlite3.dylib` underneath every URI query too. Running unit tests under both runtimes caught the WAL `?mode=ro` edge in four seconds.
+</Aside>
+
+## Lineage
+
+- [Windu](/agents/windu/) : the Security and Screen-Time sentinel, updated with the Option C pending-update SLA and `?immutable=1` curfew WAL fallback (`7/7 OK`, `0` regressions)
+- [2026-11-22: The Manor Knocked a Hundred and Seventy-Four Times](/operations/2026-11-22-the-manor-knocked-a-hundred-and-seventy-four-times/) : the satellite outage that first moved `chalet` off unattended macOS installs
+- [2026-12-12: The Gate That Waited for a Knock](/operations/2026-12-12-the-gate-that-waited-for-a-knock/) : Saturday afternoon's `:1984` `probe_reconnect` fix and `/usr/bin/python3` `netstat` migration
+- [Screen-Time Enforcement](/operations/screen-time-enforcement/) : how three-way curfew verification separates legitimate night holds from rogue MAC quarantines
+
+All `7/7` Windu checks report `OK` during active curfew. All `483/483` Lean 4 `sanctum-law` checks pass. And the midnight reboot hammer stays latched behind human hands until Sunday morning at ten.
