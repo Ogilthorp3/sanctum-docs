@@ -1,0 +1,58 @@
+---
+title: "2026-12-13: The Broom Behind the Door"
+description: "How a seven-seat Jedi Council designed reversible, SHA-256-verified One-Door iCloud cleanup behind a disjoint Seatbelt token without adding a single unlink of user data or racing the realtime filer."
+heroImage: "./images/hero-2026-12-13-the-broom-behind-the-door.jpg"
+heroPrompt: "Wide 16:9 atmospheric architectural sci-fi editorial illustration on deep obsidian and slate shadows (#0b1020) with electric teal (#2dd4bf) and warm amber gold (#f59e0b) volumetric lighting, strictly zero text, zero letters, zero numbers, zero logos: Inside a dark archive vault, a sealed circular security hatch separates two luminous glass galleries. On the left, translucent document slabs slide along an amber track into organized teal bays. On the right, a precision magnetic crane lifts identical twin duplicate slabs off a glowing teal verification scanner ring and places them gently into a glass quarantine cabinet bathed in warm amber cooldown light."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+![Obsidian and glass archive chamber split by a sealed circular vault hatch: on the left, translucent documents slide along an amber track into teal storage bays; on the right, a precision magnetic crane lifts verified twin duplicates off a glowing teal scanner ring into a warm amber glass quarantine cabinet](./images/hero-2026-12-13-the-broom-behind-the-door.jpg)
+
+Three duplicate directories sat inside the estate dossier. Not one agent could touch them.
+
+Earlier that morning, `Sanctum Backup.app` gained a create-only intake root so archived attachments could cross into iCloud Drive without overwriting anything. That strict guard kept every canonical document safe. It also trapped an early path slip on disk, leaving three redundant nested folders right beside the clean PDFs with zero agent path to tidy them.
+
+Meanwhile, `haus.sanctum.icloud-filer` polls `_Inbox` and `Downloads` every five seconds over the same Unix socket (`door.sock`). Put a live sweeper beside an unattended five-second filer, and you buy move loops and silent deletions. We refused that trade. We summoned all seven seats of the Jedi Council before writing a single line of C.
+
+## Seven seats, one clean wall
+
+All seven attested seats ([Yoda](/agents/yoda/), [Windu](/agents/windu/), [Qui-Gon](/agents/quigon/), [Mundi](/agents/mundi/), [Cilghal](/agents/cilghal/), [Jocasta](/agents/jocasta/), and [Mothma](/agents/mothma/)) converged on four hard walls:
+
+1. **Disjoint token and root:** Ship a separate `icloud-cleanup` token restricted to the seven organized trees (`Finance`, `Health`, `Real-Estate`, `Companies`, `Family`, `Legal`, `_Archive`). Deny `_Inbox`, `Downloads`, `Documents`, `Backups`, and `Sanctum` in C. Cleanup and `icloud-filer` never share a writable watch folder.
+2. **Zero `unlink()` of user data:** Never expose a delete verb. Every removal is an atomic `renameatx_np(..., RENAME_EXCL)` into `_Archive/_Trash/YYYY-MM-DD/<id>-<sha12>-<leaf>` inside the existing `FILER_ARCHIVE` Seatbelt grant. Seatbelt stays untouched. `haus.sanctum.backup` stays at `FDA=0`.
+3. **No general `/v1/move` and no realtime hook:** Keep cleanup CLI-only, dry-run by default, and gated behind `--apply`. Revoking the `icloud-cleanup` token halts every cleanup verb without pausing live filing.
+4. **Verify `_Archive` isolation first:** Mothma and Jocasta warned that nesting `_Trash` under `_Archive` breaks the moment any walker scans `_Archive`. A full host audit proved zero processes walk or rotate `_Archive`. Better yet, C allowlists now block both `icloud-filer` and `icloud-cleanup` from targeting `_Archive/_Trash`, matched case-insensitively for APFS.
+
+## Three C verbs and five kernel-level traps
+
+Promises in Python break under concurrency. Every safety invariant lives inside `Sanctum Backup.app` (`Ogilthorp3/sanctum-backup-app`, PR #10):
+
+| # | Door Verb | Kernel / C Invariant | Failure Code |
+|---|---|---|---|
+| 1 | `POST /v1/quarantine` | Recomputes mandatory `X-Sanctum-Sha256` on an `O_NOFOLLOW` fd; verifies optional `X-Sanctum-Dup-Of` survivor on a distinct `(st_dev, st_ino)`; rejects `SF_DATALESS`, `.icloud` stubs, and `nlink > 1` hardlinks; fsyncs `door/cleanup-journal.jsonl` before and after `renameatx_np(RENAME_EXCL)`; rolls back on post-rename inode swap | `409 sha_mismatch`, `dup_mismatch`, `same_inode`, `dataless`, `hardlink` |
+| 2 | `POST /v1/restore` | Takes only `X-Sanctum-Audit-Id` (`q-...`); reads the authoritative original path and expected SHA-256 exclusively from `door/cleanup-journal.jsonl`, recreates pruned parent directories safely, and restores via `RENAME_EXCL` | `409 already_restored`, `sha_mismatch`, `exists` |
+| 3 | `POST /v1/rmdir` | Calls `unlinkat(..., AT_REMOVEDIR)` strictly below the seven organized trees; refuses top-level roots, `_Archive/_Trash`, hidden dotdirs, symlinks, non-empty directories, and directories modified within the last 600 seconds | `409 not_empty`, `too_young`, `403 forbidden_path` |
+
+A C-level sliding-window rate cap stops runaway agents cold at 100 mutations per 60 seconds (`429 rate_limited`). Requests carrying `X-Sanctum-Stat-Detail: 1` return `mtime`, `nlink`, and `dataless` status via `fstatat(..., AT_SYMLINK_NOFOLLOW)`, letting dry-run scans skip evicted cloud stubs without waking iCloud downloads.
+
+<Aside type="caution" title="Why empty directories wait ten minutes">
+When the last duplicate file leaves a folder, iCloud Drive and `icloud-filer` may still be settling concurrent metadata across devices. Enforcing a 600-second `mtime` cooldown inside `do_rmdir` guarantees a newly emptied directory cools down before `unlinkat(AT_REMOVEDIR)` removes it.
+</Aside>
+
+## First live sweep on `manoir`
+
+We signed `Sanctum Backup.app` with the live Developer ID team requirement and installed it root-owned. `sanctum-icloud-cleanup doctor` came back 9 for 9 green: socket health, `0600` token, `Real-Estate` listing, `403` denials on `_Inbox`, `Documents`, and `/v1/move`, `0600` journal, codesign verification, and running `haus.sanctum.icloud-filer`.
+
+Then we pointed the broom at `Real-Estate/Chalet/Dossier`. Out of 12 files, `scan` hashed only the 6 same-size candidates and ranked all 3 top-level canonical PDFs ahead of their nested copies. With `--apply`, the door quarantined 11.3 MB of verified duplicates under audit IDs `q-20261213T191138Z-36812-1` through `-3`. All 9 canonical files stayed untouched. All 3 newly emptied folders stepped straight into the 600-second cooldown gate.
+
+Every suite passed against the real compiled C door binary: `make test` in `sanctum-backup-app`, `112/112` tests in `icloud-organizer`, and `3/3` end-to-end suites in `test_icloud_cleanup.py`.
+
+## Lineage
+
+- [2026-12-13: Two Doors and the Cached Attachment](/operations/2026-12-13-two-doors-and-the-cached-attachment/) : the create-only intake door and LaunchServices hydration loop that preceded reversible cleanup
+- [SanctumBridge](/architecture/sanctum-bridge/) : the separate `FDA=2` loopback service kept strictly disjoint from `Sanctum Backup.app` (`FDA=0`)
+- [TCC Identity Anchors](/architecture/tcc-identity-anchors/) : how Developer ID team signing preserves macOS privacy boundaries across upgrades
+- [2026-12-09: Two Signed Bridges, Zero Python Grants](/operations/2026-12-09-two-signed-bridges-zero-python-grants/) : the One Door foundation that retired direct shell access to iCloud Drive
+
+Every file that enters `_Archive/_Trash` now carries a pre-fsynced cryptographic receipt outside iCloud Drive, and undoing a mistake at two in the morning is one audit ID away.

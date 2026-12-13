@@ -422,6 +422,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-13: The Broom Behind the Door', slug: 'operations/2026-12-13-the-broom-behind-the-door' },
 								{ label: '2026-12-13: The Table That Came Back Empty', slug: 'operations/2026-12-13-the-table-that-came-back-empty' },
 								{ label: '2026-12-13: Two Doors and the Cached Attachment', slug: 'operations/2026-12-13-two-doors-and-the-cached-attachment' },
 								{ label: '2026-12-13: The Clock That Waits for Sunday', slug: 'operations/2026-12-13-the-clock-that-waits-for-sunday' },
