@@ -38,6 +38,16 @@ Following the Council's 7-to-0 order under the [Constitution](/architecture/cons
 - **Tighter portal window:** [Agent Browser](/guides/agent-browser/) cut its default idle auto-stop window from `600` seconds down to `180` seconds.
 - **Zero-Keychain cert kit:** A read-only certificate verifier (`apple-cert-status.py`) and `0600` CSR helper prepared January's signing renewal without mutating Keychain unattended.
 
+## Postscript: Renewing signing certificates without a file picker
+
+After the show, we closed the January signing renewal immediately instead of waiting. Driving Xcode through our Touch ID accessibility broker uncovered two bugs first: `Xcode.app` uses Apple's Xcode team signature rather than the platform anchor, and 382 menu items hid window controls until sheets drained first.
+
+Xcode then walked straight to certificate creation and hit Apple's own wall. Both the App Store Connect API and Xcode's Admin-scoped session refuse `Developer ID Application` issuance, leaving the Apple Developer web portal as the sole path.
+
+Manual radio clicks and macOS file pickers were out of the question. We built `sanctum apple certs renew` and a fail-closed `sanctum browser upload` command into `sanctum-cli`. Along the way we fixed comma-split Chrome host rules and missing `*.domain` subdomain wildcards in our isolated browser wrapper.
+
+One sign-in later, the CLI minted `Apple Development` over REST (`364` days) and `Developer ID Application` through the isolated portal lane (`394` days). It verified both with strict `codesign` canaries, retired the expiring Developer ID copy, and zero-shredded every temporary key and CSR.
+
 ## Receipts
 
 | # | Surface | Verification |
@@ -45,6 +55,7 @@ Following the Council's 7-to-0 order under the [Constitution](/architecture/cons
 | 1 | `core-daemons` CI & `use_rustls_tls()` pin | All 7 daemons pass hermetic empty-`HOME` tests and `X25519MLKEM768` handshake checks |
 | 2 | `pack-rust-suite.sh` & `rust-v1.0.10` live | `228` tests, `5/5` mutants, `v1.0.9` refused (`exit 4`), `v1.0.10` notarized & pinned (`0` forbidden) |
 | 3 | Listener sentinel & browser idle lock | `150` sentinel tests green, zero paging items on live dry-run, `180` s browser timeout tested |
-| 4 | Ethernet rotation & signing cert guards | `5/5` unit tests green; active `Ethernet` required (`exit 3` on Wi-Fi); `31` d cert runway verified |
+| 4 | Ethernet rotation & Xcode Hands broker | `5/5` rotation tests green (`exit 3` on Wi-Fi); `9/9` Hands security tests green on Xcode team anchor |
+| 5 | Zero-picker cert renewal (`32` of `35` closed) | `22` CLI tests green; Apple Dev (`364` d) & Dev ID (`394` d) `codesign`-verified; temp keys zero-shredded |
 
 Watching a dial is not dropping a bolt. Automation earns trust when its release gates fail closed and its live daemons stay quiet until the human gets home from the show.
