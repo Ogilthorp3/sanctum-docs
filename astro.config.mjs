@@ -422,6 +422,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-13: The Saving That Cost More', slug: 'operations/2026-12-13-the-saving-that-cost-more' },
 								{ label: '2026-12-13: The Gate That Only Counted', slug: 'operations/2026-12-13-the-gate-that-only-counted' },
 								{ label: '2026-12-13: Two Doors and a Touch ID Lease', slug: 'operations/2026-12-13-two-doors-and-a-touch-id-lease' },
 								{ label: '2026-12-13: The Bulbs That Woke Together', slug: 'operations/2026-12-13-the-bulbs-that-woke-together' },
