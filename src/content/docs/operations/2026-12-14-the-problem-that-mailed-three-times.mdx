@@ -1,0 +1,94 @@
+---
+title: "2026-12-14: The Problem That Mailed Three Times"
+description: "Four Graph errors in one night failed four job runs and sent 12 alert emails, 3 for each. Graph reads now wait out a short outage, the search logs keep the HTTP status, and each problem sends one email."
+heroImage: "./images/hero-2026-12-14-the-problem-that-mailed-three-times.png"
+heroPrompt: "A night post room inside a small stone server hall. A brass mail chute lets exactly one sealed envelope drop into a wire tray, while two identical envelopes wait behind a small felt-lined brass gate that is closed. An open pocket watch hangs on a hook beside the gate. Through a high arched window, a small storm cloud gives one brief flicker of light above a row of server cabinets, and the cabinet lights below stay steady and calm. Quiet, precise, warm amber lamp light against cool slate."
+---
+
+![Pencil sketch of a night post room in a stone server hall: a brass chute drops one sealed envelope into a wire tray while two envelopes wait behind a closed brass gate, a pocket watch hangs beside the gate, and through a high window a small storm flickers above server cabinets whose lights stay steady.](./images/hero-2026-12-14-the-problem-that-mailed-three-times.png)
+
+One problem now sends one email. On the night of 13 December, 4 problems sent 12.
+
+Each problem was a Graph error that failed one run of one of our dataroom jobs. Both times, the sync was fine on its next tick without anyone touching it. The filing run failed twice in a row, then was fine on its third run.
+
+## The night
+
+| # | When (EST) | What failed | The next run | Emails (EST) |
+|---|---|---|---|---|
+| 1 | 15:15 | The dataroom tick: Graph answered 503 to a mailbox read | The next tick, fine | 15:23, 15:38, 15:53 |
+| 2 | 18:45 | The dataroom tick: the same 503 | The next tick, fine | 18:53, 19:08, 19:23 |
+| 3 | 19:17 | The filing run: 2 mailbox searches failed | It failed too: row 4 | 19:38, 19:53, 20:08 |
+| 4 | 01:17, 14 December | The filing run: 2 mailbox reads failed, one with HTTP 503 in view | 07:17, fine | 01:23, 01:38, 01:53 |
+
+The 30 days before that night held 2 problems and 6 emails, both problems Graph errors. No job had failed twice in a row.
+
+## Why each problem mailed 3 times
+
+Two alert rules watch every job, and on 20 November they replaced the 16 rules we had before, one pair per job. Both are stateless. They return a problem only at its onset and never stay open, because on 12 November an alert that stayed open had hidden 10 failures behind it.
+
+Azure ran each rule every 15 minutes. A rule returned an onset for 45 minutes after it landed in the logs, a margin that covers a check Azure runs late, and Azure has run one a full 30 minutes late. So 3 checks saw each onset, and each of the 3 sent an email.
+
+## Why the runs failed
+
+A Graph read is safe to repeat. After [The Null That Paged](/operations/2026-10-22-the-null-that-paged/) in October, a failed read was tried 3 times, half a second and then 1 second apart, which covered only 1.5 seconds of outage. The 503s of that night lasted longer.
+
+A read is now tried 4 times. Between tries it waits what Graph asks in its `Retry-After` header, up to 30 seconds, and with no header it waits 2, then 4, then 8 seconds.
+
+Long waits have a cost in a real outage. The filing run makes one search per term and mailbox, so in an outage every one of them fails, and waiting in full on each would push the run past the host's 30-minute limit. The run would then die with no heartbeat, which is worse than a clean failure.
+
+Its longest run in 30 days took 376 seconds. So all the reads of one process now share a budget: 120 seconds of waiting in any 15 minutes. Once it is spent, a retry waits half a second, as before.
+
+The filing log had a smaller problem. It cut each search error at 160 characters, and a search's address alone is longer, so the HTTP status sat after the cut where nobody could see it. The status now comes first: `search failed: GraphAPIError HTTP 503: ...`.
+
+Row 4 shows the same gap in another part of the run. Its errors are cut at 300 characters, and only one of the 2 kept its status. Those errors still put the status last.
+
+## Why every 10 minutes, and 45
+
+After an email, each rule now mutes its emails for 45 minutes. The mute has 2 jobs. It must outlast the time from an onset's first check to its last, or a later check mails again.
+
+It must also end before the last check of a second onset that begins just after the email. Otherwise that second problem is never mailed.
+
+Our first plan kept the 15-minute schedule with a 40-minute mute, and its tests passed. Azure refused it at deploy time. A mute can be 5, 10, 15, 30, 45 or 60 minutes, then 2 hours and up.
+
+None of those fits a 15-minute schedule. 30 minutes mails each onset twice. 45 minutes ends on the very check that must mail the second onset, so a few seconds of drift would hide it.
+
+So we moved the rules to a 10-minute schedule with a 50-minute lookback. Five checks see each onset, 40 minutes from the first to the last. A 45-minute mute outlasts those 40 by 5 minutes, and ends 5 minutes before a second onset's last check.
+
+Is 5 minutes enough? Azure ran every check that fired in the last 30 days between 8 minutes 54 seconds and 8 minutes 59 seconds past the quarter hour, so the drift we have seen is 5 seconds.
+
+The faster schedule costs us more. Azure bills CAD 1.43 a month for a rule checked every 10 minutes and CAD 0.70 for one checked every 15, so the 2 rules cost CAD 1.46 a month more.
+
+### The test
+
+A test checks the arithmetic. It simulates every pair of onsets on a 15-second grid. One onset alone must send 1 email; 2 onsets must send at most 2, and neither may go unmailed.
+
+The test also asks for a minute of margin on each side, and refuses a mute Azure does not accept. We made sure it fails 6 ways: mutes of 40, 50 and 60 minutes, a 15-minute schedule, and lookbacks of 45 and 60 minutes.
+
+With the mute, the night of 13 December sends 4 emails, not 12.
+
+## What did not change
+
+The rules look for the same things: the same jobs, the same limits, onsets only. The lookback grew from 45 to 50 minutes, to fit 5 checks of 10.
+
+Before the deploy, we ran both queries against the real logs on the new schedule. Each of 26 past incidents was found, and 20 pinned cases gave the expected answer. The live queries now match the files in the repository, with the app's name filled in.
+
+## The deploy that stopped twice
+
+Azure's refusal of 40 minutes was the first stop, and it changed nothing. The second came from our own deploy script, 12 hours later.
+
+The script read the 2 IDs of the SharePoint library the sync writes to from the Mac's keychain, and the Mini's keychain has neither. It stopped before it deployed, so that stop changed nothing either.
+
+The script now reads both IDs from the live app, as it already did for the job switches. The keychain fills in only what the app lacks, as on a first deploy, and a keychain that names another library stops the deploy. A redeploy carries what is live, not what one Mac remembers.
+
+## Receipts
+
+| # | Change | Proof |
+|---|---|---|
+| 1 | Graph reads: 4 tries, `Retry-After`, a shared 120-second budget | 13 new tests. Work CLI suite: 9,204 passed; the 25 others fail the same way on unchanged main (the Mac's sandbox) |
+| 2 | The HTTP status before the cut | A test with a search address longer than the cut |
+| 3 | Every 10 minutes, a 50-minute lookback, a 45-minute mute | The simulation, proven red 6 ways; 26 past incidents and 20 pinned cases run against the real logs |
+| 4 | Merged | `8dfe38d`, `7017f16` and `973efe0` on main of the work CLI, CI green |
+| 5 | Deployed on 14 December, 12:49 | Of 29 resources, only the 2 rules changed. One tick ran build `973efe0`: ok. The 13:17 filing run on it: ok, no errors |
+| 6 | The deploy reads the library IDs from the live app | `4232639` on main: 12 new tests, 8 of them red on the old script; CI green |
+
+A Graph outage that outlasts the retries still fails a run, and that run still sends the operator one email. A blip of a few seconds now fails nothing, so it sends nothing.
