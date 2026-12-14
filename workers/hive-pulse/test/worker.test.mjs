@@ -373,12 +373,12 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   assert.equal(latestRes.status, 200);
   const latestData = await latestRes.json();
   assert.equal(latestData.latest_version, "1.0.18");
-  assert.equal(latestData.rust_tag, "rust-v1.0.9");
+  assert.equal(latestData.rust_tag, "rust-v1.0.10");
   assert.equal(
     latestData.rust_url,
-    "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.9/sanctum-rust-suite-arm64.tar.gz"
+    "https://github.com/Ogilthorp3/homebrew-sanctum/releases/download/rust-v1.0.10/sanctum-rust-suite-arm64.tar.gz"
   );
-  assert.equal(latestData.rust_sha256, "8745fbc5627f53845bd9d8aecb035291bfcdfaa57c3cb01d623ab681540fcac5");
+  assert.equal(latestData.rust_sha256, "1c88aefda6e499d394ae4524d7c6c153aa7457741ea6acfdd88262ba01a62d95");
   assert.equal(latestData.dragon_tag, "dragon-3");
   assert.equal(latestData.dragon_adapter, "arete-dragon3-e01c1e96e728");
 
@@ -387,7 +387,7 @@ test("pulse mints Seed #1 + Founding Circle #2 seals, verifies offline, and dele
   assert.equal(aRes.status, 200);
   const analytics = await aRes.json();
   assert.equal(analytics.latest_version, "1.0.18");
-  assert.equal(analytics.rust_tag, "rust-v1.0.9");
+  assert.equal(analytics.rust_tag, "rust-v1.0.10");
   assert.equal(analytics.rust_services, 31);
   assert.equal(analytics.total_nodes, 3);
   assert.equal(analytics.milestones.seed_zero.nodes, 1);
