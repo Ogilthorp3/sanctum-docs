@@ -422,6 +422,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-14: Four Dominoes and a Fifty-Six-Second Page', slug: 'operations/2026-12-14-four-dominoes-and-a-fifty-six-second-page' },
 								{ label: '2026-12-14: The Problem That Mailed Three Times', slug: 'operations/2026-12-14-the-problem-that-mailed-three-times' },
 								{ label: '2026-12-13: The Saving That Cost More', slug: 'operations/2026-12-13-the-saving-that-cost-more' },
 								{ label: '2026-12-13: The Gate That Only Counted', slug: 'operations/2026-12-13-the-gate-that-only-counted' },

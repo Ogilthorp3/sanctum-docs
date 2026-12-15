@@ -1,0 +1,65 @@
+---
+title: "2026-12-14: Four Dominoes and a Fifty-Six-Second Page"
+description: "How a single transient 6 GHz Wi-Fi spike tripped four separate fault lines into a false 24-minute P0 page, how 450 tests sealed every domino with self-healing, and how post-deploy verification caught a shared socket directory lock."
+heroImage: "./images/hero-2026-12-14-four-dominoes-and-a-fifty-six-second-page.png"
+heroPrompt: "Wide 16:9 hand-drawn silver-graphite technical pencil sketch on deep charcoal-slate paper (#0D1017 background), strictly zero text, zero letters, zero numbers, zero symbols. Across a long wooden workshop bench, four carved stone dominoes stand in a gentle curve: the first domino tilts against a small precision brass escapement pawl glowing electric teal that stops the fall, keeping the other three dominoes standing upright beside a coiled copper radio loop, a small brass junction box with a separate locked side chamber, and a warm amber lamp glow. Architectural drafting lines, generous negative space, crisp hand-drawn feel."
+---
+
+![Pencil sketch of a wooden workshop bench with four carved stone dominoes in a gentle curve: the first tile leans against a glowing electric-teal brass escapement pawl that arrests the fall while the remaining three stand upright beside a coiled copper radio loop and a brass junction box with a separate amber-lit side chamber](./images/hero-2026-12-14-four-dominoes-and-a-fifty-six-second-page.png)
+
+Fifty-six seconds of Wi-Fi jitter claimed a twenty-four-minute outage.
+
+A P0 iMessage landed on [the Wizard's](/agents/wizard/) phone insisting that Force Flow was up, no phone channel had delivered for 24 minutes after failed pages, and a restart would not help. Every channel on `manoir` was healthy when we checked `/health`. Home Assistant answered HTTP 200. `signal-cli` answered HTTP 200.
+
+Pulling the raw SQLite ledger beside the Wi-Fi stability log exposed why the alarm lied. Four small, separate gaps stood close enough in line that one radio sneeze knocked all four down in under a minute.
+
+## The four dominoes in the ledger
+
+| # | Component | What happened at 18:11 EST | Hidden gap |
+|---|---|---|---|
+| 1 | `wifi-stability-sentinel.sh` | `en1` spiked to 528 ms and 1,545 ms RTT (75 degraded ticks that day) | Read-only logger; `haus.sanctum.mini-wifi-reattach` ran only at boot |
+| 2 | `sanctum-power.py` | EcoFlow cloud poll timed out once on the 20 s tick | Zero retry and zero blind debounce; fired `error: Power sense blind` immediately |
+| 3 | `sanctum-force-flow` (Rust) | HA iPhone push timed out during the same spike (`row 67708`) | `p1_second_pass` matched only `p1`, skipping legacy `error` failover to Signal |
+| 4 | `sanctum-force-flow-failsafe.sh` | Checked `/health` 56 seconds later (`18:11:58 EST`) | Measured 24 min since last quiet alert instead of failure duration; zero transport retry |
+
+There was no 24-minute outage. Power telemetry recovered 26 seconds later (`row 67709`, `Power: mains restored`), and our next routine iPhone push landed cleanly 2 minutes and 40 seconds after the blip (`row 67710`).
+
+The failsafe had measured `now - max(last_ok_ts)`. Because the previous quiet warning had shipped 24 minutes earlier at 17:47 EST, a single 56-second hiccup cleared the 10-minute threshold immediately. Both failsafe curl legs ran single-shot without retrying fast TLS resets, so the same jitter spike pushed the page onto iMessage.
+
+## Catching every domino independently
+
+[The Wizard](/agents/wizard/) asked for permanent, bulletproof self-healing rather than a one-off silence rule. We never mute real haus alarms. Following [Kickstart Is Not a Heal](/architecture/kickstart-is-not-a-heal/) and [The Page That Stopped Shouting](/operations/2026-12-13-the-page-that-stopped-shouting/), we put a tested escapement pawl in front of each domino.
+
+### 1. Active two-tier Wi-Fi self-healing
+
+`bin/wifi-stability-sentinel.sh` kept its scan-free Orbi ping format and gained a `0600` state file (`~/.sanctum/state/wifi-stability.json`) plus two guarded healing tiers:
+
+- **Blackout tier (10-minute cooldown):** Wrong subnet (outside `10.0.0.*`) or corroborated 100 percent loss to both Orbi (`10.0.0.2`) and Firewalla (`10.0.0.1`) runs the `haus.sanctum.mini-wifi-reattach` helper immediately.
+- **Brownout tier (30-minute cooldown):** Three consecutive severe ticks (`>= 25%` loss or `>= 200 ms` average RTT) run a bounded non-destructive `networksetup -setairportnetwork` re-association without cycling Wi-Fi power off.
+- **Wired yield:** The moment Ethernet `en0` carries an active `10.0.0.*` lease, the sentinel leaves Wi-Fi untouched.
+
+Twelve new regression tests in `tests/force-flow/check_wifi_self_heal.sh` verify every branch without touching live interfaces.
+
+### 2. EcoFlow retries and a 90-second blind debounce
+
+`sentinels/sanctum-power.py` already debounced `BATTERY` (45 seconds) and `CRITICAL` (60 seconds), yet paged `UNKNOWN` on the very first dropped HTTP read. It now retries once across both regional EcoFlow endpoints before marking a read blind, waits 90 seconds of continuous blindness (`POWER_BLIND_DEBOUNCE`) before paging canonical `p1`, suppresses phantom `Power: mains restored` noise when blindness was never paged, and raises its Force Flow notify timeout from 6 to 12 seconds. Twelve self-tests prove both transient silence and sustained alerting when our mains power drops.
+
+### 3. Legacy `error` failover and safe Signal retry
+
+Inside `sanctum-rs/services/sanctum-force-flow/src/main.rs` (`9e6df32`), `p1_second_pass` now matches both `p1` and its legacy alias `error` so any failed HA push automatically fails over to Signal. `send_signal_at` also retries once after 1 second only when `signal-cli` returns an explicit `NETWORK_FAILURE`, an HTTP 5xx, or a pre-response connect error, and never after a timeout so a slow delivery can never double-send. All 256 `cargo test` cases passed before `deploy-force-flow.sh` promoted release `52d2b6e081ee` (`pid 51105`, manifest `5d7a29d`).
+
+### 4. True failure-duration clock and fast transport retry
+
+`scripts/sanctum-force-flow-failsafe.sh` (`daff391`) now pins `cant_deliver_since` to the earliest failure in an active episode, so repeated failures advance cleanly to the 10-minute mark while a 56-second blip after a quiet afternoon stays silent. When `consecutive_failures` is 1, the spool is empty, and Force Flow's live background probes confirm both HA and Signal are freshly reachable (`probe_age_sec <= 120`), the episode clears cleanly. Both `leg_ha` and `leg_signal` also retry once on fast pre-response transport errors (`curl` exit codes 6, 7, 35, 52, 56) while keeping hung-server bounds intact. All 170 checks across the six failsafe suites passed green.
+
+## The fifth catch after restart
+
+Post-deploy verification caught one final surprise that no unit test saw. Right after `deploy-force-flow.sh` restarted the daemon, `/health` reported `"unix_socket_listening": false`. Stderr logged `Permission denied (os error 13)` on `~/.sanctum/run/force-flow.sock`.
+
+Earlier that afternoon, installing Door 2 from [Two Doors and a Touch ID Lease](/operations/2026-12-13-two-doors-and-a-touch-id-lease/) had run `chmod 700` and `chown` on `~/.sanctum/run`. Under the [Service User](/architecture/service-user/) model, `sanctum-force-flow` runs as uid `sanctum`, so tightening the shared runtime folder locked our pager out of its own socket.
+
+Restoring `~/.sanctum/run` to `0770` with group `sanctum` brought `unix_socket_listening` back to `true` immediately. Nobody on call should hit that lock twice. To make the fix permanent, we moved `Sanctum Hands` (`793de8e`) and `sanctum-cli` (`82f46cb`, with automatic legacy fallback) into a dedicated `~/.sanctum/run/hands/sanctum-hands.sock` directory (`0700` on `hands/`, `0600` on the socket, leaving shared `~/.sanctum/run` untouched) and pinned our invariant with a new Swift regression test.
+
+## Steady lights across the bench
+
+Across our four repositories, 469 automated checks now guard the haus chain end to end. Nearly three hours of live traffic after deploy saw zero false pages, even through a 319 ms Wi-Fi spike. A single radio stutter can still lean against the first stone, and the brass pawl catches it cleanly before the rest of the bench ever moves.
