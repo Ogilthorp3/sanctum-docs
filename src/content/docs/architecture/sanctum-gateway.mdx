@@ -8,16 +8,15 @@ import { Aside } from '@astrojs/starlight/components'
 
 ![Sanctum Gateway — five concentric defensive rings around a gatehouse, a signed scroll being scrutinized by a clockwork sentinel that has read this signature before.](./images/hero-sanctum-gateway.png)
 
-Claude has no credentials, and no network of its own. Yet it needs to
-drop a tearsheet into the right SharePoint folder at Triptyq — in under
-two seconds, without ever holding a secret. This gateway is how it does
-that: a pluggable HTTP + MCP gateway on the Mac Mini that lets Claude
-push artifacts — memos, tearsheets, DD docs, transcripts — into
-SharePoint, or any future destination, with one self-contained call.
+Claude has no credentials and no network of its own. Yet it drops a
+tearsheet into SharePoint in under two seconds without holding a secret.
+This pluggable HTTP + MCP gateway on the Mac Mini pushes artifacts into
+SharePoint or any future destination in one call.
 
-Three modules are live and HMAC-scoped — `sharepoint` (writes), `m365`
-(reads), and `tearsheets` (renders a portco `.docx`) — with a fourth,
-`slack`, code-complete but dormant. Each is detailed below.
+Four modules are live and HMAC-scoped: `sharepoint` (writes), `m365`
+(reads), `tearsheets` (renders a portco `.docx`), and `invest`
+(lid-proof stress-test jobs plus allowlisted Calendly API v2 proxy),
+with a fifth, `slack`, code-complete but dormant. Each is detailed below.
 
 <Aside type="caution" title="Naming">
   This is the *gateway* whose code lives at
@@ -69,6 +68,7 @@ them from the edge inward.
    │    /sharepoint/upload + /folder  ─────────► Graph  │
    │    /m365/search  ─────────────────────────► Graph  │
    │    /tearsheets/render  ──────► python renderer     │
+   │    /invest/pipeline_* + /calendly_proxy ─► Jobs/API│
    │    /slack/post  ─────► dormant (no hmac.slack)     │
    │    /_health  /_manifest  /_diagnostic              │
    │    /_metrics  /mcp/                                │
@@ -266,6 +266,15 @@ is on disk — so `build()` returns `None` only when the checkout or the
 Being CPU-bound, it runs in a worker thread so the event loop stays
 answerable.
 
+### `invest`
+
+`GET /invest/health` reports backend readiness (`sanctum`, `claude_ready`,
+`soffice_ready`, `sharepoint_ready`, `calendly_ready`). `POST /invest/pipeline_start`
+and `/invest/pipeline_poll` run stress-test jobs server-side with 48-hour disk
+retention so laptops can close their lids mid-run. `POST /invest/calendly_proxy`
+forwards allowlisted Calendly API v2 routes using the SOPS-encrypted org token
+so partner laptops hold zero raw credentials.
+
 ### `slack` (dormant)
 
 Code-complete but unconfigured: with no `hmac.slack` in `secrets.yaml`,
@@ -289,7 +298,7 @@ the "auth" below is really CF JWT *plus* the inner gate named.
 | `/_manifest`     | CF JWT + HMAC | Module + action listing with JSONSchema for every request/response model. Powers `work-skills/scripts/sync-bridge-manifest.py`. |
 | `/_metrics`      | none; localhost-bound | Prometheus exposition format. No route-level IP guard — it's private only because the whole server binds `127.0.0.1`. |
 | `/mcp/`          | CF JWT + HMAC | FastMCP `streamable_http_app`. v0.1 has no MCP-side session auth, so this rides the same HMAC as everything else; the previous "skip /mcp" path was a silent bypass. |
-| `/<module>/<action>` | CF JWT + HMAC | Module-defined: `/sharepoint/upload`, `/sharepoint/folder`, `/m365/search`, `/tearsheets/render` today. |
+| `/<module>/<action>` | CF JWT + HMAC | Module-defined: `/sharepoint/upload`, `/sharepoint/folder`, `/m365/search`, `/tearsheets/render`, `/invest/health`, `/invest/pipeline_start`, `/invest/pipeline_poll`, `/invest/calendly_proxy` today. |
 
 ## Operations
 
@@ -307,13 +316,11 @@ restart-loop it.
 
 Three user agents back it:
 
-- `com.sanctum.bridge-rotate` — daily 09:00 local. Self-gates: reads the
-  current CF Access token's `expires_at`, exits unless it expires within
-  `ROTATE_WITHIN_DAYS=7`. In-window it mints a new 90-day token, sets the
-  Access policy to accept BOTH old and new during cutover, verifies
-  external `_health` with the new creds, then narrows to new-only and
-  deletes the old. A verify failure rolls back — new token deleted, policy
-  reset to old-only, alarm logged — and the next daily run retries.
+- `com.sanctum.bridge-rotate` — daily 09:00 local. Exits unless the current
+  CF Access token expires within `ROTATE_WITHIN_DAYS=7`. In-window it mints
+  a new 90-day token, accepts both old and new during cutover, verifies
+  external `_health`, then narrows to new-only and deletes the old (rolling
+  back automatically on verify failure).
 - `com.sanctum.bridge-canary` — every 6 h. Writes a tiny payload via
   the public bridge into `01_Fund Admin/_canary/canary-<host>.txt`
   with `if_exists=version`; SP's native versioning then gives a
@@ -347,11 +354,9 @@ floor.
 
 ### `sanctum bridge doctor`
 
-An end-to-end probe that touches Keychain, `/_health`, `/_diagnostic`,
-the rotator status file, allowlist count, and CF Access JWT enablement,
-then prints a Rich table of green/red rows. Run it as the daily
-heartbeat: green means Keychain-to-SharePoint is wired correctly; the
-first red row is what to fix.
+End-to-end probe touching Keychain, `/_health`, `/_diagnostic`, rotator
+status, allowlist count, and CF Access JWT state. Green means
+Keychain-to-SharePoint is wired; the first red row names what to fix.
 
 ## Repos
 
