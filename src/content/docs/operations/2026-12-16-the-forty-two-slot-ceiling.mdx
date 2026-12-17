@@ -1,0 +1,51 @@
+---
+title: The Forty-Two-Slot Ceiling
+description: How a single Signal alert cascade on 2026-12-16 exposed three independent reliability scars on manoir, and the permanent self-healing fixes that closed all three.
+---
+
+![A dark slate silver-graphite architectural sketch with teal and amber halos showing a mechanical bridge lifting off a crowded vintage forty-two-slot brass switchboard gate onto a wide high-capacity steel conduit while a floating Wi-Fi wave crest buffers a sealed glass shield](./images/hero-2026-12-16-the-forty-two-slot-ceiling.png)
+
+Apple's `sshd` stopped answering at slot forty-two. Every new connection reset on the spot.
+
+On 2026-12-16 at 23:27 EST, Neo pasted a wall of Signal pages into the terminal: six hours of `Constitutional Security-Boundary Drift` every 30 minutes, a `Single-NAT armor: HAUS DARK` alarm, a `Force Flow` P0 delivery warning, and two minutes later a fresh Memory Vault alert reporting `jocasta-bridge-down`. Four alarms looked like one meltdown. Forensics proved they were three independent scars firing in the same evening.
+
+> **Verdict:** All three faults are now self-healing and verified live: VM MCP bridges moved to standalone OpenSSH `10.6p1` on port `2223` (dropping port `22` from `42/42` to `17/42`), `singlenat-watchdog.sh` now separates local Wi-Fi roams from true WAN outages with automatic `en1` self-heal, and `sanctum-constitutional-guardian` reached `9/9` Honest Green.
+
+## Scar 1: Forty-Two Slots on Apple Port 22
+
+When `jocasta-bridge-heal.sh` failed at 23:35 EST with `Connection closed by 10.10.10.1 port 22`, even `ssh 127.0.0.1` on `manoir` reset before the banner. Checking `/System/Library/LaunchDaemons/ssh.plist` revealed the hard ceiling built into macOS: `"inetdCompatibility" => { "Instances" => 42 }`. Running `launchctl print system/com.openssh.sshd` printed `copy count = 42`.
+
+`openclaw-gateway` inside `sanctum-vm` held `25` persistent SSH tunnels (`5` agents times `5` MCP stdio servers) against `10.10.10.1:22`, while `17` interactive sessions came from Neo's laptop over Tailscale, summing to exactly `42` and locking out every new SSH login on the hub.
+
+`manoir` already ran a dedicated Homebrew OpenSSH `10.6p1` daemon on port `2223` (`/etc/sanctum/sshd_config-2223.conf`, `0 of 10-100 startups`, post-quantum key exchange, identical `AuthorizedKeysFile` pointing at `vm-ssh-gate.sh`) with zero `launchd` inetd cap. Updating `jocasta-bridge-heal.sh` to self-heal `Host 10.10.10.1 -> Port 2223` in the VM's `~/.ssh/config`, pin `[10.10.10.1]:2223` in `known_hosts` from `/opt/homebrew/etc/ssh/ssh_host_ed25519_key.pub`, and bounce `openclaw-gateway` moved all VM MCP bridges off port `22` in seconds.
+
+| # | Metric | Before (`23:35 EST`) | After (`23:44 EST`) | Self-Heal Guard |
+|---|---|---|---|---|
+| 1 | Port `22` `copy count` | `42 / 42` (locked out) | `17 / 42` (`PORT-22-UNLOCKED`) | Zero VM bridges on `:22` |
+| 2 | VM MCP bridges on `:22` | `25` tunnels | `0` tunnels | `ensure_vm_ssh_config` pins `:2223` |
+| 3 | Jocasta bridge test | Reset before KEX | `BRIDGE-OK` on `:2223` | `jocasta-bridge-heal.sh` every 15m |
+| 4 | Post-restart gateway errors | Blocked | `0` `jocasta.*failed` | Verified on fresh gateway boot |
+
+## Scar 2: A Twelve-Second 6 GHz Wi-Fi Roam Is Not HAUS DARK
+
+`manoir` connects to the Haus LAN over 6 GHz Wi-Fi (`en1`, `10.0.0.10`). macOS `configd` logs caught `en1` running brief 12-second WPA3-SAE reassociations and DHCP refreshes at 20:43, 20:54, 23:27, and 23:32 EST. During those twelve seconds, `singlenat-verify.sh` lost both external egress and SSH to `10.0.0.1`, immediately rolled up `DARK`, incremented `heal_fails`, and paged `HAUS DARK` while its `curl --max-time 5` call to Force Flow timed out at 5.0 seconds even though Force Flow logged receipt at 5.8 seconds.
+
+Three small changes in `lib/singlenat-eval.sh`, `bin/singlenat-verify.sh`, and `bin/singlenat-watchdog.sh` closed the false-alarm loop permanently:
+
+1. **Separate local NIC loss from WAN loss:** When egress and Firewalla SSH both fail, `singlenat-verify.sh` pings `10.0.0.1` twice across 2 seconds; if the local gateway is unreachable, it emits `lan_gw=dead` and `egress=local_down` (`LOCAL_LAN_DOWN`), never touching Firewalla or incrementing `heal_fails`.
+2. **Hold single-tick Wi-Fi roams, heal wedged Wi-Fi on tick 2:** Pure helper `confirm_local_lan_reading()` absorbs a 1-tick Wi-Fi roam silently, while a second consecutive `LOCAL_LAN_DOWN` reading invokes `heal_local_wifi()` (`networksetup -setairportpower en1 off/on`) and warns cleanly without threatening a double-NAT fallback.
+3. **Eliminate bogus 5-second Force Flow timeouts:** Raising `alert()`'s `curl` budget to `--connect-timeout 3 --max-time 15` lets synchronous Force Flow delivery finish before the watchdog logs `PAGE FAILED`.
+
+## Scar 3: Unsealed Finance Drift and an Unsigned Child-Hold Receipt
+
+The 30-minute `Constitutional Security-Boundary Drift` page on `bin/mundi_finance_mcp_server.py` (`expected e0ee26ac55e8, got ab06f5510557`) was not tampering. Another session had added `55` read-only lines (`finance_mental_map`, `finance_obligations`, and `"bnc": ("payees",)`) at 18:19 EST without committing or re-sealing under Art. IV §6.
+
+Inspecting `sanctum-constitutional-guardian status` uncovered a second silent defect: `child_hold_escalation_tick` (Art. VI §3) always reported `receipt_hash_valid: false` because `escalate_unconfirmed_holds()` wrote `state/child-hold-escalation.json` without `hmac_sha256` or `checked_ts`, even though `evaluate_honest_green_status()` requires an HMAC-signed receipt on every JSON control.
+
+Signing `child-hold-escalation.json` with `hmac_sha256`, committing the audited Mundi diff, and executing `sanctum-constitutional-guardian seal-security-boundary` under Neo's authorization restored `9/9` Honest Green (`all_honest_green: true`) and returned `haus.sanctum.constitutional-guardian` to exit `0`.
+
+## Verification and Lineage
+
+All `70` hermetic and unit checks passed (`16` `singlenat-wifi`, `16` `singlenat-alert`, `16` `singlenat-fw-wall`, `7` `singlenat-lock`, `6` `jocasta-bridge-port2223`, and `9` `test-constitutional-guardian.py`). Related runbooks and design notes live in [Sanctum Signal](/architecture/sanctum-signal/), [The Sanctum Constitution](/architecture/constitution/), and [Four Dominoes and a Fifty-Six-Second Page](/operations/2026-12-14-four-dominoes-and-a-fifty-six-second-page/).
+
+Port `22` sits quiet at seventeen slots, `en1` rides out its next 6 GHz roam without waking the Haus, and all nine constitutional receipts carry valid signatures again.
