@@ -1,6 +1,6 @@
 ---
 title: TB5 Cluster Mode
-description: Pooling an asymmetric Apple Silicon pair (64 GB M4 Pro + 128 GB M4 Max = 192 GB unified RAM) across 80 Gb/s Thunderbolt 5 with sanctum hive tb5, native Rust mlx::distributed bindings in sanctum-mlx, safe Yoda RAM handoff, and JACCL RDMA readiness.
+description: Running DeepSeek-V4.1-Flash-1214 + Vision on a docked 128 GB M4 Max laptop over 80 Gb/s Thunderbolt 5 (`--engine ds4`, zero parking on the 64 GB desktop hub) plus optional 192 GB asymmetric 2-Mac MLX/oMLX pooling (`sanctum hive tb5`), Auto-Dock, and zero-orphan peer supervision.
 heroImage: "./images/hero-tb5-cluster-mode.png"
 heroPrompt: "Editorial technical comic illustration in dark slate charcoal, warm amber gold, and cool steel blue showing a compact brushed-aluminum Mac mini desktop and an open dark aluminum MacBook Pro sitting on a dark slate engineering desk connected by a glowing braided Thunderbolt 5 amber-and-blue conduit rising into a crystalline faceted architectural neural tower split into a one-third steel-blue base and a two-thirds amber-gold upper spire, watched by a tawny green-eyed Abyssinian cat sitting on the desk edge. Zero text."
 ---
@@ -11,17 +11,27 @@ import { Aside } from '@astrojs/starlight/components';
 
 A single 64 GB Mac mini runs [Yoda](/agents/yoda/)'s 27B brain effortlessly. A 128 GB MacBook Pro sits inches away. Both hold unified Apple Silicon memory, yet each hits its own wall the second you reach for a 123B dense checkpoint or a 235B 4-bit Mixture-of-Experts model. Meanwhile, an 80 Gb/s Thunderbolt 5 cable between them carries nothing.
 
-**TB5 Cluster Mode (`sanctum hive tb5`)** fixes that in one command. It fuses both Macs into a single **192 GB unified memory pool (~819 GB/s combined bandwidth)**. Local `sanctum-mlx` daemons park cleanly so Jetsam never fires. The instant your session ends, Yoda wakes back up unconditionally.
+**TB5 Cluster Mode (`sanctum hive tb5`)** bridges the 64 GB desktop hub and the 128 GB MacBook Pro over 80 Gb/s Thunderbolt 5 (`bridge0`). Since 2026-12-17, it runs in **single-peer tandem mode (`--engine ds4`)** by default. Zero seats park. [Yoda](/agents/yoda/) (`:1337`), Cilghal (`:6669`), Qui-Gon (`:3301`), and the Sovereign Oracle (`:31337`) all stay live 24/7. When you need the full **192 GB unified memory pool (~819 GB/s combined bandwidth)** across both Macs, `--engine omlx` and `--engine mlx` remain one flag away.
 
-## Asymmetric physics: why 64 GB + 128 GB defaults to pipeline
+## Tandem default: `--engine ds4` (zero hub parking)
 
-Pairing two Macs with unequal RAM exposes a classic trap.
+Old 2-Mac sharding carried a real tax. Running `GLM-5.3-Flash-oQ3e-mtp` across both hosts needed 38 GiB on the 64 GB hub, so `:1337` and `:3301` had to park whenever the laptop docked. Moving `:31337` to **`DeepSeek-V4.1-Flash-1214`** (`IQ2_XXS/Q2_K` imatrix + Vision) on the 128 GB MacBook Pro via `antirez/ds4` (`ds4-server --ssd-streaming --ctx 131072`) breaks that bottleneck. The hub keeps every byte of its own RAM.
 
-| Sharding Mode | Memory Split | Usable VRAM (64 GB + 128 GB) | Effective Bandwidth | Sweet-Spot Models |
+- **All four local seats run concurrently:** `:1337` (Qwen4-35B + Dragon-4 + DFlash2, 21 GiB wired cap), `:6669` (Cilghal ablation), `:3301` (Inkling-2-Mini + Pi-oMLX + DSpark, 14.5 GiB wired cap), and `:31337` (DeepSeek-V4.1-Flash-1214 + Vision over TB5 loopback tunnel) stay live side-by-side (`parked_services: []`).
+- **Measured 128 GB footprint (2026-12-17):** `9.37 GiB` static locked weights + `85.62 GiB` dynamic routed-expert cache (`7.12 GiB` prefill reserve + `78.51 GiB` cache for `8,469` experts) + `9.03 GiB` context buffers at `131072` tokens = **`104.03 GiB`** planned ceiling (`~95.0 GiB` live RSS, near-zero swap growth, Engram tables kept on SSD).
+- **Measured boot and throughput:** **`7.67 s`** cold boot (**`1.86 s`** warm Auto-Dock boot), `7.19 tok/s` cold warmup climbing to **`10.6 to 11.1 tok/s`** warm across direct and reasoning modes, native function calling and image vision verified, and true 3-way simultaneous tandem inference (`:31337` + `:3301` + `:1337` in parallel) completed in `11.11 s` wall time with `~6.05 GiB` wired on the 64 GB hub.
+- **Zero-disruption failover:** Running `sanctum hive tb5 down` (or pulling the TB5 cable) reaps `ds4-server` on the laptop, frees `~96.7 GiB` wired Metal RAM immediately, and leaves `:1337`, `:6669`, and `:3301` running without a single restart.
+
+## Asymmetric physics: tandem single-peer vs 2-Mac 192 GB pool
+
+Two Macs with unequal RAM expose a classic trap. Span one model symmetrically and the smaller host caps the pool.
+
+| Engine / Sharding Mode | Memory Split | Usable VRAM | Effective Bandwidth | Sweet-Spot Models |
 | :--- | :---: | :---: | :---: | :--- |
-| **oMLX Unequal Pipeline (`--engine omlx`, + MTP)** | **31% / 69%** (`14L` + `31L`, Rank 0 on 128 GB) | **~145 GB** (40.5 GB + 102 GB) | **~819 GB/s + Lightning MTP** | **GLM-5.3-Flash 320B-A18B (`~135 GB`, 21 tok/s)** |
-| **Asymmetric Pipeline (`pipeline`, default)** | **32% / 68%** (proportional layers) | **~145 GB** (47 GB + 98 GB) | Single-stage (~546 GB/s max) | **Qwen3-235B-A22B-4bit (~132 GB)**, 120B–253B MoE |
-| **Symmetric Tensor (`tensor`)** | **50% / 50%** (`AllReduce` per block) | **~94 GB** (`2 × 47 GB` cap) | **~819 GB/s combined** | **Mistral-Large-123B-4bit (~70 GB)**, Qwen3-Next-80B (~46 GB), Llama-3.3-70B (~40 GB) |
+| **Single-Peer Tandem (`--engine ds4`, default)** | **0% hub / 100% 128 GB peer** (zero parking) | **104.03 GiB plan** on peer + 47 GB free on hub | **546 GB/s + PCIe SSD expert cache** | **DeepSeek-V4.1-Flash-1214 Q2 + Vision (`131072` ctx, 10.6–11.1 tok/s)** |
+| **oMLX Unequal Pipeline (`--engine omlx`, + MTP)** | **31% / 69%** (`14L` + `31L`, Rank 0 on 128 GB) | **~145 GB** (40.5 GB + 102 GB) | **~819 GB/s + Lightning MTP** | **GLM-5.3-Flash 320B-A18B (`~135 GB`, 21–24 tok/s)** |
+| **Asymmetric Pipeline (`--engine mlx`, `pipeline`)** | **32% / 68%** (proportional layers) | **~145 GB** (47 GB + 98 GB) | Single-stage (~546 GB/s max) | **Qwen3-235B-A22B-4bit (~132 GB)**, 120B–253B MoE |
+| **Symmetric Tensor (`--engine mlx`, `tensor`)** | **50% / 50%** (`AllReduce` per block) | **~94 GB** (`2 × 47 GB` cap) | **~819 GB/s combined** | **Mistral-Large-123B-4bit (~70 GB)**, Qwen3-Next-80B (~46 GB), Llama-3.3-70B (~40 GB) |
 
 Symmetric tensor parallelism halves every weight matrix identically across both ranks. That caps the pool at twice the smaller Mac's usable VRAM (`~94 GB`), stranding ~51 GB on the 128 GB MacBook Pro.
 
@@ -53,11 +63,11 @@ Loading 135 GB of weights while Yoda still pins 20 GB of wired Metal buffers —
 
 ## TB5 Auto-Dock (`haus.sanctum.tb5-autodock`)
 
-Plug the Thunderbolt 5 cable between the 128 GB MacBook Pro and 64 GB Mac mini and the 192 GB Sovereign Oracle comes online hands-free via the `haus.sanctum.tb5-autodock` LaunchAgent (`sanctum hive tb5 auto`):
+Plug the Thunderbolt 5 cable between the 128 GB MacBook Pro and 64 GB Mac mini and the Sovereign Oracle (`:31337`) comes online hands-free via the `haus.sanctum.tb5-autodock` LaunchAgent (`sanctum hive tb5 auto`):
 
-- **Safe automatic trigger:** Watches `bridge0` (`10.0.5.1 <-> 10.0.5.2`) every 5 seconds. After a 15-second debounce (`3 × 5 s`) confirming the MBP is on **AC power**, **awake** (`IOPMrootDomain` Current State `>= 4`), **GPU-idle** (no training, ComfyUI, LM Studio, or heavy wired/compressed RAM pressure), and no local Metal CI build is running, Auto-Dock boots `GLM-5.3-Flash-oQ3e-mtp` on **`:31337`** (ELEET).
+- **Safe automatic trigger:** Watches `bridge0` (`10.0.5.1 <-> 10.0.5.2`) every 5 seconds. After a 15-second debounce (`3 × 5 s`) confirming the MBP is on **AC power**, **awake** (`IOPMrootDomain` Current State `>= 4`), **GPU-idle** (no training, `ds4-agent` / `ds4max` interactive session, ComfyUI, LM Studio, or heavy wired/compressed RAM pressure), and no local Metal CI build is running, Auto-Dock boots **`--engine ds4`** (`DeepSeek-V4.1-Flash-1214` + Vision) on **`:31337`** (ELEET) with zero parking on the hub.
 - **Zero-timeout docked sessions:** Refreshes the `tb5-cluster.json` lease heartbeat every 5 minutes while `:31337/v1/models` is healthy so Castellan's 6-hour stale-lease TTL never expires during all-day docked sessions, without spamming MBP `sshd`.
-- **Instant cable-pull deadman and zero-orphan peer guard:** Unplugging the TB5 cable triggers immediate local worker reap and wakes Arete, Qui-Gon, TTS, and Laya within seconds. Two consecutive endpoint misses (such as MBP lid close) likewise restore local seats and enter a 5-minute cooldown. Remote `sanctum-mlx` ranks run under a peer-local deadman guard (`~/.sanctum/run/tb5/sanctum_mlx_peer_guard.sh`) that reaps the worker (`SIGTERM` then `SIGKILL` plus lock cleanup) with zero network needed if the SSH parent exits, `bridge0` stays inactive for 15 seconds, or the MLX ring sockets drop out of `ESTABLISHED`. `stop_tb5_cluster` also reaps peers with bracketed `pgrep`/`pkill` patterns (avoiding remote shell self-match) over a 12-second TB5-to-Tailscale bound, and Auto-Dock preflight self-heals any stranded peer TB5 worker before evaluating RAM pressure.
+- **Instant cable-pull deadman and zero-orphan peer guard:** Unplugging the TB5 cable tears down the loopback tunnel immediately (and wakes parked seats if running a 2-Mac `--engine omlx`/`mlx` session). Two consecutive endpoint misses (such as MBP lid close) tear down `:31337` and enter a 5-minute cooldown. Remote peer workers (`ds4-server` or `sanctum-mlx`) run under a peer-local deadman guard (`~/.sanctum/run/tb5/sanctum_mlx_peer_guard.sh`) that reaps the worker (`SIGTERM` then `SIGKILL` plus lock cleanup) with zero network needed if the SSH parent exits, `bridge0` stays inactive for 15 seconds, or the transport drops. `stop_tb5_cluster` also reaps peers with bracketed `pgrep`/`pkill` patterns over a 12-second TB5-to-Tailscale bound, and Auto-Dock preflight self-heals any stranded peer TB5 worker before evaluating RAM pressure.
 - **Operator-first manual latch:** Running `sanctum hive tb5 down` while docked latches `paused_until_undock`, keeping Auto-Dock out of your way until you physically unplug and replug the cable (or run `sanctum hive tb5 auto resume`).
 
 ## Flagship 320B engine (`--engine omlx` + Lightning MTP)
@@ -77,10 +87,10 @@ Verified live across the 26-task **Carmack Olympics Gold Suite** (`Jundot/GLM-5.
 
 ### Zero-cloud `council-sovereign` routing in `proxyd`
 
-`proxyd` exposes the docked 320B cluster as the role-named **`council-sovereign`** seat (`http://127.0.0.1:31337`) and `sanctum-code` probes it as **`tb5_sovereign`**:
+`proxyd` exposes `:31337` as the role-named **`council-sovereign`** seat (`http://127.0.0.1:31337`, `api_model: deepseek-v4.1-flash`) and `sanctum-code` probes it as **`tb5_sovereign`**:
 
-- **Strict local-only failover when undocked:** If `:31337` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`) — confidential traffic never escapes to cloud APIs.
-- **Zero-downtime Council upgrade while parked:** When `sanctum hive tb5 up --engine omlx` (or Auto-Dock) parks `:1337`, `council-mlx` and `council-local-think` automatically route through `council-sovereign` (`:31337`) until `sanctum hive tb5 down` (or cable unplug) wakes Arete back up.
+- **Strict local-only failover when undocked:** If `:31337` is closed, `council-sovereign` fails over exclusively to local cathedral seats (`council-local-think` → `council-mlx` → `council-code`). Confidential traffic never escapes to cloud APIs.
+- **Tandem operation by default (`--engine ds4`):** All four seats (`:1337`, `:6669`, `:3301`, and `:31337`) serve concurrently with zero parking. When an operator explicitly boots a 2-Mac `--engine omlx` session that parks `:1337`, `council-mlx` and `council-local-think` still route cleanly through `council-sovereign` (`:31337`) until `sanctum hive tb5 down` wakes them back up.
 
 ### Dragon autoresearch & Dragon-3 distillation (`council-autoresearch/rl/`)
 
@@ -112,21 +122,24 @@ sanctum hive tb5 status --probe-tcp
 # 2. Prove live 2-Mac GPU all_sum latency and 64 MB bulk bandwidth across Thunderbolt 5
 sanctum hive tb5 bench
 
-# 3. Boot 320B GLM-5.3-Flash + Lightning MTP across 192 GB TB5 (one command, exposes :31337)
+# 3. Boot default single-peer tandem DeepSeek-V4.1-Flash-1214 + Vision on :31337 (zero hub parking)
+sanctum hive tb5 up
+
+# 4. Boot 2-Mac 192 GB GLM-5.3-Flash + Lightning MTP across both Macs (explicit fallback)
 sanctum hive tb5 up --engine omlx
 
-# 4. Enable hands-free TB5 Auto-Dock (auto-boots :31337 on cable plug-in + AC + GPU idle)
+# 5. Enable hands-free TB5 Auto-Dock (auto-boots --engine ds4 on :31337 on cable plug-in + AC + GPU idle)
 sanctum hive tb5 auto on
 sanctum hive tb5 auto status
 sanctum hive tb5 auto off --stop
 
-# 5. Preview mlx-lm asymmetric pipeline launch without touching Yoda
-sanctum hive tb5 up --model mlx-community/Qwen3-235B-A22B-4bit --dry-run
+# 6. Preview mlx-lm asymmetric pipeline launch without touching Yoda
+sanctum hive tb5 up --engine mlx --model mlx-community/Qwen3-235B-A22B-4bit --dry-run
 
-# 6. Force 50/50 tensor-parallel speed (~819 GB/s combined) for 70B–123B models
-sanctum hive tb5 up --model mlx-community/Mistral-Large-Instruct-2411-4bit --mode tensor
+# 7. Force 50/50 tensor-parallel speed (~819 GB/s combined) for 70B–123B models
+sanctum hive tb5 up --engine mlx --model mlx-community/Mistral-Large-Instruct-2411-4bit --mode tensor
 
-# 7. Tear down the 192 GB cluster, remove temp oMLX overrides, and unconditionally wake Yoda
+# 8. Tear down :31337, reap peer workers cleanly, and restore any parked seats
 sanctum hive tb5 down
 ```
 
