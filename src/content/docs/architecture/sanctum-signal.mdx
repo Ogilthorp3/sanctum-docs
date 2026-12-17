@@ -5,11 +5,11 @@ description: Native multi-device Signal daemon and CLI for manoir. Isolated loop
 
 ![An untouched frosted desktop window glows quietly on the left of a dark desk while a separate brass-and-obsidian transceiver cube streams two parallel teal and amber light beams through a crystal prism into a sealed glass ledger cylinder](./images/hero-sanctum-signal.png)
 
-`Signal.app` bounced off Bert's Dock again. Just to post one line.
+`Signal.app` bounced off Neo's Dock again. Just to post one line.
 
-Signal Desktop encrypts its local SQLite store behind macOS Keychain SQLCipher and exposes no local API. The old workaround killed `Signal.app`, relaunched it with an ephemeral Electron debug port on `9228`, typed into the composer over WebSocket, and killed it again to close the port. Bert stopped it on 2026-12-16 at 22:52 EST with one line: closing desktop apps to read or send messages would make Steve Jobs roll in his grave.
+Signal Desktop encrypts its local SQLite store behind macOS Keychain SQLCipher and exposes no local API. The old workaround killed `Signal.app`, relaunched it with an ephemeral Electron debug port on `9228`, typed into the composer over WebSocket, and killed it again to close the port. Neo stopped it on 2026-12-16 at 22:52 EST with one line: closing desktop apps to read or send messages would make Steve Jobs roll in his grave.
 
-> **Verdict:** `sanctum-signal` links `manoir` to Bert's personal Signal account as a native secondary device on `127.0.0.1:8081`. `Signal.app` stays untouched. Yoda stays isolated on `127.0.0.1:8080`. Every collective-group post passes the Lean 4 Rule 1B gate first.
+> **Verdict:** `sanctum-signal` links `manoir` to Neo's personal Signal account as a native secondary device on `127.0.0.1:8081`. `Signal.app` stays untouched. Yoda stays isolated on `127.0.0.1:8080`. Every collective-group post passes the Lean 4 Rule 1B gate first.
 
 ## Why a Linked Device Beats CDP
 
@@ -19,16 +19,16 @@ Signal natively supports up to five linked devices per phone number. Linking `ma
 
 ## Two Parallel Lanes on One Mac
 
-`manoir` already runs Yoda's dedicated Signal account through `haus.sanctum.signal-cli` on `127.0.0.1:8080` and TCP `7583` for [The Holocron Bridge (Yoda Chat)](/architecture/yoda-chat/). Mixing Bert's personal account into Yoda's data directory or port would risk cross-lane bleed and break Yoda's alert pipeline. We kept them completely apart.
+`manoir` already runs Yoda's dedicated Signal account through `haus.sanctum.signal-cli` on `127.0.0.1:8080` and TCP `7583` for [The Holocron Bridge (Yoda Chat)](/architecture/yoda-chat/). Mixing Neo's personal account into Yoda's data directory or port would risk cross-lane bleed and break Yoda's alert pipeline. We kept them completely apart.
 
-`sanctum-signal` isolates Bert's personal linked device at every layer: separate directory, separate loopback port, separate `launchd` supervisor, and separate SQLite index.
+`sanctum-signal` isolates the user's personal linked device at every layer: separate directory, separate loopback port, separate `launchd` supervisor, and separate SQLite index.
 
-| # | Component | Personal Lane (`signal-bert`) | Yoda Lane (`signal-cli`) | Isolation Boundary |
+| # | Component | User Lane (`signal-user`) | Yoda Lane (`signal-cli`) | Isolation Boundary |
 |---|---|---|---|---|
-| 1 | LaunchAgent | `haus.sanctum.signal-bert` | `haus.sanctum.signal-cli` | Separate plist and log |
+| 1 | LaunchAgent | `haus.sanctum.signal-user` | `haus.sanctum.signal-cli` | Separate plist and log |
 | 2 | Loopback RPC | `127.0.0.1:8081` | `127.0.0.1:8080` and `:7583` | Loopback only, distinct ports |
-| 3 | Data directory | `~/.sanctum/signal-bert` (`0700`) | `~/.openclaw/signal-cli/data-yoda` | Disjoint keystores |
-| 4 | Message store | `~/.sanctum/signal-bert/messages.db` (`0600`) | OpenClaw consumer spool | Local SQLite WAL journal |
+| 3 | Data directory | `~/.sanctum/signal-user` (`0700`) | `~/.openclaw/signal-cli/data-yoda` | Disjoint keystores |
+| 4 | Message store | `~/.sanctum/signal-user/messages.db` (`0600`) | OpenClaw consumer spool | Local SQLite WAL journal |
 | 5 | Audit log | `~/.openclaw/logs/sanctum-signal-access.jsonl` (`0600`) | `force-flow` and sentinel logs | SHA-256 hash, no plaintext |
 
 ## Real-Time Indexing and Policy Gate
@@ -36,26 +36,26 @@ Signal natively supports up to five linked devices per phone number. Linking `ma
 `signal-cli` stores Signal protocol keys, group metadata, and contacts, but it does not persist message bodies after delivery. A thin Node.js 26 supervisor (`tools/sanctum-signal/sanctum_signal_daemon.mjs`) bridges that gap inside a single `launchd` job.
 
 1. **Supervise native binary:** Spawns `/opt/homebrew/bin/signal-cli` with `--scrub-log`, `--trust-new-identities on-first-use`, and `--receive-mode on-start` bound strictly to `127.0.0.1:8081`.
-2. **Subscribe to SSE stream:** Connects to `http://127.0.0.1:8081/api/v1/events` and records both incoming `dataMessage` payloads and outgoing `syncMessage.sentMessage` frames sent from Bert's iPhone or `Signal.app`.
+2. **Subscribe to SSE stream:** Connects to `http://127.0.0.1:8081/api/v1/events` and records both incoming `dataMessage` payloads and outgoing `syncMessage.sentMessage` frames sent from Neo's iPhone or `Signal.app`.
 3. **Index in `0600` SQLite WAL:** Uses Node's built-in `node:sqlite` (`DatabaseSync`) with zero external npm dependencies, allowing `sanctum-signal read` and `sanctum-signal search` to answer in under 5 ms.
 4. **Enforce Lean 4 Rule 1B and Tier-0 secrets:** Every `sanctum-signal send` call runs `scanSecretsAndPii()` fail-closed. Guarded collective groups (`The Montréal Vibe Society`, `Montreal Super Intelligence Club`) also run `evaluateSignalAgentPost()` from `wintermute-switchboard/src/constitution.mjs`, enforcing human approval, single-line length at most 140 characters, `[agent-name]` prefix, and clean prose rules.
 5. **Log hashes, never bodies:** Every send, dry run, or block writes metadata plus a 16-character SHA-256 digest to `~/.openclaw/logs/sanctum-signal-access.jsonl` (`0600`).
 
 ## Pairing Without Friction
 
-First-time linking follows Apple device pairing ergonomics. Running `sanctum-signal link --name "Sanctum Manoir"` captures the ephemeral `sgnl://linkdevice` URI from `signal-cli`, renders a high-contrast offline QR card in Safari via `qrencode` (`0600`), prints an ANSI fallback in the terminal, and waits for Bert's iPhone scan under `Settings > Linked Devices > Link New Device`.
+First-time linking follows Apple device pairing ergonomics. Running `sanctum-signal link --name "Sanctum Manoir"` captures the ephemeral `sgnl://linkdevice` URI from `signal-cli`, renders a high-contrast offline QR card in Safari via `qrencode` (`0600`), prints an ANSI fallback in the terminal, and waits for Neo's iPhone scan under `Settings > Linked Devices > Link New Device`.
 
-The instant the phone confirms pairing, the CLI unlinks both temporary QR files (`pair.html` and `pair-qr.png`), kickstarts `haus.sanctum.signal-bert`, triggers `sendSyncRequest`, and pulls all groups and contacts (`18` groups and `620` contacts on initial live sync). Zero temporary pairing material stays on disk once the link completes.
+The instant the phone confirms pairing, the CLI unlinks both temporary QR files (`pair.html` and `pair-qr.png`), kickstarts `haus.sanctum.signal-user`, triggers `sendSyncRequest`, and pulls all groups and contacts (`18` groups and `620` contacts on initial live sync). Zero temporary pairing material stays on disk once the link completes.
 
 ## The Bug Live Verification Caught
 
-Thirty seconds after Bert scanned the QR code on 2026-12-16 at 23:04 EST, port `8081` went offline. The culprit was not `signal-cli`. It was Sanctum's own Yoda watchdog, `~/.sanctum/scripts/signal-health.sh`.
+Thirty seconds after Neo scanned the QR code on 2026-12-16 at 23:04 EST, port `8081` went offline. The culprit was not `signal-cli`. It was Sanctum's own Yoda watchdog, `~/.sanctum/scripts/signal-health.sh`.
 
-Check 2 of `signal-health.sh` hunts duplicate `signal-cli` daemons so Yoda never stalls on a second socket, yet its original `pgrep -f 'signal-cli.*daemon'` pattern matched both Yoda's PID `6131` on `:8080` and Bert's new PID `1609` on `:8081`, kept the owner of `:8080`, and terminated `:8081` with `SIGTERM` followed by `SIGKILL`.
+Check 2 of `signal-health.sh` hunts duplicate `signal-cli` daemons so Yoda never stalls on a second socket, yet its original `pgrep -f 'signal-cli.*daemon'` pattern matched both Yoda's PID `6131` on `:8080` and the user lane's PID `1609` on `:8081`, kept the owner of `:8080`, and terminated `:8081` with `SIGTERM` followed by `SIGKILL`.
 
 Two concrete fixes closed the incident permanently:
 
-- **BSD-safe process scoping:** Replacing `pgrep -af` (where `-a` means ancestors on macOS BSD, not full arguments) with `ps -Ao pid=,command=` filtered by `grep -v 'signal-bert'` keeps Check 2 laser-focused on Yoda's `:8080` lane (`sanctum-config@66c5ab3`).
+- **BSD-safe process scoping:** Replacing `pgrep -af` (where `-a` means ancestors on macOS BSD, not full arguments) with `ps -Ao pid=,command=` filtered by `grep -v 'signal-user'` keeps Check 2 laser-focused on Yoda's `:8080` lane (`sanctum-config`).
 - **Signal-aware SSE recovery:** Updating `runSseLoop()` in `sanctum_signal_daemon.mjs` to check both `childProc.exitCode === null` and `childProc.signalCode === null` guarantees immediate recovery if a child ever exits on a signal (`Claude_Code@ee9ea84`).
 
 Running `signal-health.sh --fix` afterward returned `exit=0` (`ALL HEALTHY`) with both `127.0.0.1:8080` and `127.0.0.1:8081` listening cleanly.
