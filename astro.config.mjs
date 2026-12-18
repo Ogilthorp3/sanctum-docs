@@ -423,6 +423,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-18: The Pink Light Built a 3D Haus', slug: 'operations/2026-12-18-the-pink-light-built-a-3d-haus' },
 								{ label: '2026-12-17: The Warm-to-Cool Pact', slug: 'operations/2026-12-17-the-warm-to-cool-pact' },
 								{ label: '2026-12-16: The Turing Gate Compiled Into Law', slug: 'operations/2026-12-16-the-turing-gate-compiled-into-law' },
 								{ label: '2026-12-16: The Forty-Two-Slot Ceiling', slug: 'operations/2026-12-16-the-forty-two-slot-ceiling' },
