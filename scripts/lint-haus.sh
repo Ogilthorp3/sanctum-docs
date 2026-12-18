@@ -45,7 +45,6 @@ ALLOW_PATTERNS = [
     r"sanctum_home",
     r"DOCKER_HOST",
     r"house-pulse",
-    r"HOUSE-BIBLE",
     r"\$HOME\b",
     r"sanctum net home",
     r"Start with \*\*home\*\*",
