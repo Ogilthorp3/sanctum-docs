@@ -36,6 +36,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any
 
@@ -48,7 +51,10 @@ except ImportError:
         os.execv(str(_venv_py), [str(_venv_py), *sys.argv])
     sys.exit("Pillow (PIL) is required. Run via ~/.sanctum/cli-venv/bin/python or install pillow.")
 
-DEFAULT_AGY_COORDINATOR_MODEL = os.environ.get("BANANA_AGY_MODEL", "Gemini 4 Hydrogen (Low)")
+DEFAULT_AGY_COORDINATOR_MODEL = os.environ.get("BANANA_AGY_MODEL", "auto")
+AGY_PROXY_MODELS_URL = os.environ.get("BANANA_AGY_PROXY_URL", "http://127.0.0.1:6543/v1/models")
+AGY_MODELS_CACHE_TTL_S = 6 * 3600
+AGY_MODELS_CACHE_PATH = pathlib.Path.home() / ".cache" / "banana-studio" / "agy-models.json"
 
 WIZARD_CAMEO = (
     ". Small in the background, a robed wizard figure with long dreadlocks "
@@ -624,6 +630,315 @@ def _clean_agy_env(agy_bin: str) -> dict[str, str]:
     return env
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_MODEL_FAMILY_RE = re.compile(r"(?i)\b(?:gemini|claude|gpt|grok|flash|pro|sonnet|opus|orchestrator)\b")
+_NORM_STRIP_RE = re.compile(r"[\s()._-]+")
+_VERSION_TOKEN_RE = re.compile(r"(?<=[a-z])\d+(?:\.\d+)?(?=[a-z])")
+_VER_EXTRACT_RE = re.compile(r"(?i)(?:gemini|claude)[\s-]*(\d+)(?:\.(\d+))?")
+_FAST_CODENAME_ORDER = ("hydrogen", "flash", "helium", "lite", "mini")
+_EFFORT_ORDER = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4}
+_INVALID_MODEL_RE = re.compile(r"(?i)invalid model selection|not recognized as a known model")
+
+
+def parse_agy_models_output(text: str) -> list[dict[str, str]]:
+    """Parse `agy models` stdout/stderr into deduplicated `[{slug, name}, ...]` entries."""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        # Strip carriage-return spinner updates and ANSI escape sequences.
+        line = _ANSI_ESCAPE_RE.sub("", raw.split("\r")[-1]).strip()
+        if not line:
+            continue
+        low = line.lower()
+        if (
+            low.startswith(("fetching", "error:", "usage:", "available models", "flags:", "-h"))
+            or "sign in" in low
+            or "authentication" in low
+        ):
+            continue
+        slug = ""
+        name = line
+        if "\t" in line:
+            parts = [p.strip() for p in line.split("\t") if p.strip()]
+            if len(parts) >= 2:
+                slug, name = parts[0], parts[-1]
+        else:
+            parts = re.split(r"\s{2,}", line)
+            if len(parts) >= 2 and " " not in parts[0]:
+                slug, name = parts[0].strip(), parts[-1].strip()
+        if not name or len(name) >= 80 or not _MODEL_FAMILY_RE.search(name):
+            continue
+        key = name.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append({"slug": slug, "name": name})
+    return out
+
+
+def parse_agy_error_models(err_text: str) -> list[dict[str, str]]:
+    """Extract the `Available models:` block printed by `agy` on invalid model selection."""
+    idx = err_text.find("Available models:")
+    if idx == -1:
+        return []
+    return parse_agy_models_output(err_text[idx + len("Available models:") :])
+
+
+def _load_agy_models_cache(cache_path: pathlib.Path = AGY_MODELS_CACHE_PATH) -> list[dict[str, str]]:
+    try:
+        if not cache_path.is_file():
+            return []
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        ts = float(payload.get("fetched_at") or 0)
+        models = payload.get("models")
+        if time.time() - ts <= AGY_MODELS_CACHE_TTL_S and isinstance(models, list) and models:
+            return [m for m in models if isinstance(m, dict) and m.get("name")]
+    except (OSError, ValueError, TypeError):
+        pass
+    return []
+
+
+def _save_agy_models_cache(models: list[dict[str, str]], cache_path: pathlib.Path = AGY_MODELS_CACHE_PATH) -> None:
+    if not models:
+        return
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"fetched_at": int(time.time()), "models": models}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        tmp.replace(cache_path)
+    except OSError:
+        pass
+
+
+def _probe_local_agy_proxy_models(url: str = AGY_PROXY_MODELS_URL) -> list[dict[str, str]]:
+    """Fast (<5 ms) loopback probe of `sanctum-agy-proxy` `/v1/models`."""
+    if not url or not url.startswith(("http://127.0.0.1", "http://localhost")):
+        return []
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=1.2) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        raw_items = payload.get("data") or []
+        # Keep real `agy` display names (with spaces/parentheses) and skip synthetic proxy aliases.
+        display_entries: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            mid = str((item or {}).get("id") or "").strip()
+            if not mid or (" " not in mid and "(" not in mid):
+                continue
+            if not _MODEL_FAMILY_RE.search(mid):
+                continue
+            key = mid.lower()
+            if key not in seen:
+                seen.add(key)
+                display_entries.append({"slug": "", "name": mid})
+        return display_entries
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return []
+
+
+def discover_agy_models(
+    agy_bin: str | None = None,
+    env: dict[str, str] | None = None,
+    *,
+    force_refresh: bool = False,
+    cache_path: pathlib.Path = AGY_MODELS_CACHE_PATH,
+    proxy_url: str = AGY_PROXY_MODELS_URL,
+) -> tuple[list[dict[str, str]], str]:
+    """Discover live `agy` models via: (1) local `:6543` proxy, (2) 6h cache, (3) `agy models` CLI."""
+    if not force_refresh:
+        proxy_models = _probe_local_agy_proxy_models(proxy_url)
+        if proxy_models:
+            _save_agy_models_cache(proxy_models, cache_path)
+            return proxy_models, "local-proxy"
+        cached = _load_agy_models_cache(cache_path)
+        if cached:
+            return cached, "cache"
+
+    bin_path = agy_bin or find_agy_bin()
+    if not bin_path:
+        return [], "unavailable"
+    run_env = env or _clean_agy_env(bin_path)
+    try:
+        proc = subprocess.run(
+            [bin_path, "models"],
+            env=run_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if proc.returncode == 0:
+            parsed = parse_agy_models_output(proc.stdout)
+            if parsed:
+                _save_agy_models_cache(parsed, cache_path)
+                return parsed, "agy-cli"
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    cached = _load_agy_models_cache(cache_path)
+    if cached:
+        return cached, "stale-cache"
+    return [], "unavailable"
+
+
+def _norm_exact(s: str) -> str:
+    return _NORM_STRIP_RE.sub("", s.lower())
+
+
+def _norm_versionless(s: str) -> str:
+    return _VERSION_TOKEN_RE.sub("", _norm_exact(s))
+
+
+def _extract_effort(text: str) -> str:
+    low = text.lower()
+    for eff in ("xhigh", "medium", "high", "low", "max"):
+        if re.search(rf"(?:^|[\s(\-_]){eff}(?:$|[\s)\-_])", low):
+            return eff
+    return ""
+
+
+def _coordinator_rank(entry: dict[str, str]) -> tuple[int, int, int, int, int, int, int, str]:
+    """Rank available models for lightweight `banana-studio` coordinator turns (lower wins).
+
+    Prefers fast/low-quota Gemini models (Hydrogen/Flash/Helium -> Carbon/Neon/future Gemini
+    codenames -> other models), lowest reasoning effort (Low -> Medium -> High), and newer
+    major/minor version numbers within the same family. Skips Orchestrator meta-models last.
+    """
+    name = entry.get("name", "")
+    slug = entry.get("slug", "")
+    combined = f"{slug} {name}".lower()
+
+    is_orch = 1 if "orchestrator" in combined else 0
+    is_gemini = 0 if "gemini" in combined else 1
+
+    fast_tier = 1
+    fast_sub = 99
+    if is_gemini == 0:
+        for idx, tok in enumerate(_FAST_CODENAME_ORDER):
+            if tok in combined:
+                fast_tier = 0
+                fast_sub = idx
+                break
+
+    eff = _extract_effort(combined)
+    eff_rank = _EFFORT_ORDER.get(eff, 5)
+
+    m = _VER_EXTRACT_RE.search(combined)
+    maj = int(m.group(1)) if m else 0
+    minor = int(m.group(2)) if (m and m.group(2)) else 0
+
+    return (is_orch, is_gemini, fast_tier, eff_rank, fast_sub, -maj, -minor, name.lower())
+
+
+def select_coordinator_model(
+    requested: str | None,
+    catalog: list[dict[str, str]],
+) -> tuple[str, str]:
+    """Resolve `requested` (or `"auto"`) against live `catalog` -> `(model_name, reason)`."""
+    req = (requested or "").strip()
+    if not catalog:
+        return (req if req and req.lower() != "auto" else "Gemini Hydrogen (Low)"), "fallback-static"
+
+    if req and req.lower() != "auto":
+        req_low = req.lower()
+        for e in catalog:
+            if e["name"].lower() == req_low or (e.get("slug") and e["slug"].lower() == req_low):
+                return e["name"], "exact"
+        want_norm = _norm_exact(req)
+        for e in catalog:
+            if _norm_exact(e["name"]) == want_norm or (e.get("slug") and _norm_exact(e["slug"]) == want_norm):
+                return e["name"], "normalized"
+        want_vless = _norm_versionless(req)
+        for e in catalog:
+            if _norm_versionless(e["name"]) == want_vless or (
+                e.get("slug") and _norm_versionless(e["slug"]) == want_vless
+            ):
+                return e["name"], "version-adapted"
+        # Requested model was retired/renamed; fall through to best live coordinator model.
+        ranked = sorted(catalog, key=_coordinator_rank)
+        return ranked[0]["name"], "retired-auto-adapted"
+
+    ranked = sorted(catalog, key=_coordinator_rank)
+    return ranked[0]["name"], "auto"
+
+
+def resolve_agy_coordinator_model(
+    requested: str | None,
+    agy_bin: str | None = None,
+    env: dict[str, str] | None = None,
+    *,
+    force_refresh: bool = False,
+) -> tuple[str, str, str]:
+    """Return `(resolved_model, match_reason, discovery_source)`."""
+    catalog, source = discover_agy_models(agy_bin, env, force_refresh=force_refresh)
+    resolved, reason = select_coordinator_model(requested, catalog)
+    return resolved, reason, source
+
+
+def _run_agy_with_model_adaptation(
+    *,
+    agy_bin: str,
+    agy_model: str,
+    extra_args: list[str],
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    timeout: int,
+    label: str,
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run `agy --model <resolved> ...` with automatic self-healing retry if `agy` renames models."""
+    resolved, reason, source = resolve_agy_coordinator_model(agy_model, agy_bin, env)
+    if agy_model and agy_model.lower() != "auto" and resolved.lower() != agy_model.lower():
+        print(
+            f"[banana-studio] model '{agy_model}' -> auto-adapted to '{resolved}' ({reason}, via {source})",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    for attempt in range(2):
+        cmd = [agy_bin, "--model", resolved, *extra_args]
+        if attempt == 0:
+            print(
+                f"[banana-studio] {label} via $0 AI Ultra subscription (`agy`, coordinator={resolved}, via {source}) …",
+                flush=True,
+            )
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if proc.returncode == 0:
+            return proc, resolved
+
+        err_blob = (proc.stderr or "") + "\n" + (proc.stdout or "")
+        if attempt == 0 and _INVALID_MODEL_RE.search(err_blob):
+            err_models = parse_agy_error_models(err_blob)
+            if err_models:
+                _save_agy_models_cache(err_models)
+                new_model, _ = select_coordinator_model(agy_model, err_models)
+                source = "agy-error-recovery"
+            else:
+                new_model, _, source = resolve_agy_coordinator_model(agy_model, agy_bin, env, force_refresh=True)
+            if new_model and new_model != resolved:
+                print(
+                    f"[banana-studio] model '{resolved}' rejected by agy -> auto-adapted to '{new_model}' ({source}); retrying …",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                resolved = new_model
+                continue
+
+        raise RuntimeError(f"agy exited {proc.returncode}: {(proc.stderr or proc.stdout)[:500]}")
+
+    raise RuntimeError("agy retry loop exhausted unexpectedly")
+
+
 def _cleanup_agy_conversations(agy_bin: str, conv_ids: list[str], env: dict[str, str]) -> None:
     ids = [cid.strip() for cid in conv_ids if cid and cid.strip()]
     if not ids:
@@ -809,10 +1124,7 @@ def render_or_edit_via_agy(
         "STEP 3: Output ONLY the final JSON object matching the required schema with `artifact_path`, `subagent_id`, and `qa`."
     )
 
-    cmd = [
-        agy_bin,
-        "--model",
-        agy_model,
+    extra_args = [
         "--dangerously-skip-permissions",
         "--disable-slash-commands",
         "--add-dir",
@@ -828,18 +1140,15 @@ def render_or_edit_via_agy(
     conv_id = ""
     sub_id = ""
     try:
-        print(f"[banana-studio] rendering via $0 AI Ultra subscription (`agy` -> `image-generator`, coordinator={agy_model}) …", flush=True)
-        proc = subprocess.run(
-            cmd,
-            cwd=str(job_dir),
+        proc, used_model = _run_agy_with_model_adaptation(
+            agy_bin=agy_bin,
+            agy_model=agy_model,
+            extra_args=extra_args,
+            cwd=job_dir,
             env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
             timeout=360,
+            label="rendering (`image-generator`)",
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"agy exited {proc.returncode}: {(proc.stderr or proc.stdout)[:500]}")
 
         conv_id, data = _parse_agy_json_output(proc.stdout)
         sub_id = str(data.get("subagent_id") or "")
@@ -852,7 +1161,7 @@ def render_or_edit_via_agy(
         if verify:
             status_word = "PASS" if qa.get("passed") else f"WARN ({'; '.join(qa.get('issues') or [])})"
             print(f"[banana-studio] $0 agy Vision QA: {status_word}")
-        return raw_bytes, {"backend": "agy", "cost_usd": 0.0, "qa": qa}
+        return raw_bytes, {"backend": "agy", "coordinator_model": used_model, "cost_usd": 0.0, "qa": qa}
     finally:
         if not keep_session and (conv_id or sub_id):
             _cleanup_agy_conversations(agy_bin, [conv_id, sub_id], env)
@@ -885,11 +1194,10 @@ def verify_via_agy(
     )
     conv_id = ""
     try:
-        proc = subprocess.run(
-            [
-                agy_bin,
-                "--model",
-                agy_model,
+        proc, used_model = _run_agy_with_model_adaptation(
+            agy_bin=agy_bin,
+            agy_model=agy_model,
+            extra_args=[
                 "--dangerously-skip-permissions",
                 "--disable-slash-commands",
                 "--add-dir",
@@ -901,17 +1209,14 @@ def verify_via_agy(
                 "-p",
                 prompt,
             ],
-            cwd=str(job_dir),
+            cwd=job_dir,
             env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
             timeout=120,
+            label="Vision QA",
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"agy verify exited {proc.returncode}: {(proc.stderr or proc.stdout)[:400]}")
         conv_id, verdict = _parse_agy_json_output(proc.stdout)
         verdict["backend"] = "agy ($0 Ultra)"
+        verdict["coordinator_model"] = used_model
         return verdict
     finally:
         if conv_id:
@@ -1099,13 +1404,37 @@ def cmd_presets(args: argparse.Namespace) -> None:
         print(f"  {name:24s} — {cfg.get('description', '')} (canvas={cfg.get('canvas_hex')}, primary={cfg.get('primary_hex')})")
 
 
+def cmd_models(args: argparse.Namespace) -> None:
+    catalog, source = discover_agy_models(force_refresh=bool(getattr(args, "refresh", False)))
+    selected, reason = select_coordinator_model(getattr(args, "agy_model", "auto"), catalog)
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "ok": bool(catalog),
+                    "source": source,
+                    "selected_coordinator": selected,
+                    "selection_reason": reason,
+                    "models": catalog,
+                },
+                indent=2,
+            )
+        )
+        return
+    print(f"Selected coordinator: {selected} ({reason}, source={source}, {len(catalog)} discovered)")
+    for entry in catalog:
+        mark = "*" if entry["name"] == selected else " "
+        slug_str = f" [{entry['slug']}]" if entry.get("slug") else ""
+        print(f"  {mark} {entry['name']}{slug_str}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Centralized $0 Subscription-Only (`agy` -> Nano Banana) Graphic & Hero Studio")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ren = sub.add_parser("render", help="Render a layout-locked diagram, infographic, or custom graphic ($0 via `agy`)")
     p_ren.add_argument("--out", required=True, help="Output image path (.png, .jpg, .webp)")
-    p_ren.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL, help="Coordinator model inside `agy` (default: Gemini 4 Hydrogen (Low))")
+    p_ren.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL, help="Coordinator model inside `agy` (default: auto-discover fastest low-quota Gemini)")
     p_ren.add_argument("--keep-agy-session", action="store_true", help="Do not auto-clean the ephemeral `agy` helper conversation")
     p_ren.add_argument("--prompt", default="", help="Subject & art direction prompt")
     p_ren.add_argument("--wizard", action="store_true", help="Include the subtle background Wizard cameo")
@@ -1162,6 +1491,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_pre = sub.add_parser("presets", help="List all available brand presets")
     p_pre.add_argument("--brand-file")
     p_pre.set_defaults(func=cmd_presets)
+
+    p_mod = sub.add_parser("models", help="Show live auto-discovered `agy` models and chosen coordinator")
+    p_mod.add_argument("--agy-model", default=DEFAULT_AGY_COORDINATOR_MODEL)
+    p_mod.add_argument("--refresh", action="store_true", help="Bypass proxy/cache and query `agy models` directly")
+    p_mod.add_argument("--json", action="store_true", help="Emit structured JSON output")
+    p_mod.set_defaults(func=cmd_models)
 
     return ap
 

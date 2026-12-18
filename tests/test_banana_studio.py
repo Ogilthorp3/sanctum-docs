@@ -188,3 +188,132 @@ def test_zero_paid_api_routes_or_keys_in_banana_studio():
         "--backend",
     ):
         assert forbidden not in src, f"Forbidden paid-route token found in banana_studio.py: {forbidden}"
+
+
+def test_parse_agy_models_output_and_error_list():
+    bs = _load_module()
+    raw = (
+        "\r⠋ Fetching available models...\rgemini-4-neon-high\tGemini Neon (High)\n"
+        "gemini-4-carbon-low\tGemini Carbon (Low)\n"
+        "gemini-helium-low\tGemini Helium (Low)\n"
+        "gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n"
+        "gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
+    )
+    parsed = bs.parse_agy_models_output(raw)
+    names = [m["name"] for m in parsed]
+    assert names == [
+        "Gemini Neon (High)",
+        "Gemini Carbon (Low)",
+        "Gemini Helium (Low)",
+        "Gemini Hydrogen (Low)",
+        "Orchestrator (Carbon)",
+    ]
+    assert parsed[3]["slug"] == "gemini-4-hydrogen-low"
+
+    err_txt = (
+        'error: invalid model selection (--model "Gemini 4 Hydrogen (Low)" --effort ""): '
+        "model Gemini 4 Hydrogen (Low) is not recognized as a known model\n"
+        "Available models:\n"
+        "  Gemini Neon (High)\n"
+        "  Gemini Helium (Low)\n"
+        "  Gemini Hydrogen (Low)\n"
+    )
+    err_parsed = bs.parse_agy_error_models(err_txt)
+    assert [m["name"] for m in err_parsed] == [
+        "Gemini Neon (High)",
+        "Gemini Helium (Low)",
+        "Gemini Hydrogen (Low)",
+    ]
+
+
+def test_select_coordinator_model_adapts_across_renames_and_future_codenames():
+    bs = _load_module()
+    live_catalog = [
+        {"slug": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)"},
+        {"slug": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
+        {"slug": "gemini-4-carbon-low", "name": "Gemini Carbon (Low)"},
+        {"slug": "gemini-helium-low", "name": "Gemini Helium (Low)"},
+        {"slug": "gemini-4-hydrogen-high", "name": "Gemini Hydrogen (High)"},
+        {"slug": "gemini-4-hydrogen-low", "name": "Gemini Hydrogen (Low)"},
+        {"slug": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"},
+    ]
+
+    # Auto picks fastest low-quota Gemini coordinator, never Orchestrator or Claude
+    sel, reason = bs.select_coordinator_model("auto", live_catalog)
+    assert sel == "Gemini Hydrogen (Low)"
+    assert reason == "auto"
+
+    # Legacy hardcoded name ("Gemini 4 Hydrogen (Low)") matches via slug (normalized) AND without slugs (version-adapted)
+    sel_legacy, reason_legacy = bs.select_coordinator_model("Gemini 4 Hydrogen (Low)", live_catalog)
+    assert sel_legacy == "Gemini Hydrogen (Low)"
+    assert reason_legacy == "normalized"
+
+    slugless_catalog = [{"slug": "", "name": m["name"]} for m in live_catalog]
+    sel_vless, reason_vless = bs.select_coordinator_model("Gemini 4 Hydrogen (Low)", slugless_catalog)
+    assert sel_vless == "Gemini Hydrogen (Low)"
+    assert reason_vless == "version-adapted"
+
+    # Future major version upgrade wins automatically within the same family
+    future_catalog = live_catalog + [{"slug": "gemini-5-hydrogen-low", "name": "Gemini 5 Hydrogen (Low)"}]
+    sel_v5, _ = bs.select_coordinator_model("auto", future_catalog)
+    assert sel_v5 == "Gemini 5 Hydrogen (Low)"
+
+    # Retired codename falls back smoothly to next fast low-quota Gemini (Helium -> future Lithium)
+    no_hydrogen = [m for m in live_catalog if "hydrogen" not in m["name"].lower()]
+    sel_retired, reason_retired = bs.select_coordinator_model("Gemini 4 Hydrogen (Low)", no_hydrogen)
+    assert sel_retired == "Gemini Helium (Low)"
+    assert reason_retired == "retired-auto-adapted"
+
+    unknown_future = [
+        {"slug": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)"},
+        {"slug": "gemini-6-lithium-high", "name": "Gemini 6 Lithium (High)"},
+        {"slug": "gemini-6-lithium-low", "name": "Gemini 6 Lithium (Low)"},
+        {"slug": "claude-opus-6-low", "name": "Claude Opus 6 (Low)"},
+    ]
+    sel_fut, _ = bs.select_coordinator_model("auto", unknown_future)
+    assert sel_fut == "Gemini 6 Lithium (Low)"
+
+
+def test_runtime_self_healing_retry_on_invalid_model_selection(monkeypatch, tmp_path):
+    bs = _load_module()
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(bs, "AGY_MODELS_CACHE_PATH", tmp_path / "models.json")
+    monkeypatch.setattr(
+        bs,
+        "discover_agy_models",
+        lambda *a, **k: ([{"slug": "", "name": "Gemini 4 Hydrogen (Low)"}], "stale-cache"),
+    )
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr=(
+                    'error: invalid model selection (--model "Gemini 4 Hydrogen (Low)"): '
+                    "not recognized as a known model\n"
+                    "Available models:\n"
+                    "  Gemini Neon (High)\n"
+                    "  Gemini Hydrogen (Low)\n"
+                ),
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"conversation_id":"c1","status":"SUCCESS","response":"{}"}', stderr="")
+
+    monkeypatch.setattr(bs.subprocess, "run", fake_run)
+    proc, used = bs._run_agy_with_model_adaptation(
+        agy_bin="/fake/agy",
+        agy_model="auto",
+        extra_args=["-p", "hi"],
+        cwd=tmp_path,
+        env={},
+        timeout=30,
+        label="test",
+    )
+    assert proc.returncode == 0
+    assert used == "Gemini Hydrogen (Low)"
+    assert len(calls) == 2
+    assert calls[0][2] == "Gemini 4 Hydrogen (Low)"
+    assert calls[1][2] == "Gemini Hydrogen (Low)"
