@@ -1,0 +1,40 @@
+---
+title: "2026-12-19: Three Blind Spots, One Remote Reboot, and a 30B Prism"
+description: "How we closed Windu's three CVE-patching gaps, upgraded the chalet Mac Mini to macOS 27.3 remotely with automatic Vault Armor unlock, and benchmarked Muse Glimmer 1.5 with DFlash2 to #1 on manoir."
+heroImage: "./images/hero-2026-12-19-windu-chalet-glimmer15.png"
+heroPrompt: "Dark obsidian architectural pencil sketch of a quiet server sentinel bridge connecting a mountain chalet cabin and a Victorian stone manor across a teal fiber constellation, with a glowing amber crystalline prism refracting eight parallel light rays through a precision clockwork gear, zero text, zero labels"
+---
+
+![Architectural pencil sketch of a server sentinel bridge connecting a mountain chalet cabin and a stone manor across a teal fiber constellation with an amber crystalline prism refracting eight light rays through a clockwork gear](./images/hero-2026-12-19-windu-chalet-glimmer15.png)
+
+A guard across the valley cannot lock the cabin windows. Someone inside has to turn the latch.
+
+[The Wizard](/agents/wizard/) asked a simple question: had [Windu](/agents/windu/) patched every latest CVE automatically? Disk state gave an honest answer. Most of the fleet was spotless. Three quiet blind spots sat behind green summaries. By the end of the maintenance window, all three gaps were sealed in code and tests, the chalet Mac Mini had crossed onto `macOS 27.3` (`26C62`) with zero travel north, and `Muse-Glimmer-1.5-30B-MLX-4bit` with `DFlash2` had taken the local deep-reasoning crown on `manoir`.
+
+## Sealing Windu's three CVE blind spots
+
+Under our zero-trust satellite boundary (`HUB-1`), Windu on `manoir` observes `chalet` without pushing remote SSH mutations. That kept the blast radius clean. It also left `chalet` without a local updater. `node v26.13.1` sat below the `v26.15.0` `CVE-2026-143945` floor alongside `tailscale 1.106.4` and pinned `python@3.14` at `3.14.10`.
+
+Meanwhile, Windu spent every 12 hours attempting doomed SSH `docker pull` runs against `manoir-fw` and `chalet-fw` for Tailscale `v1.106.7`. That point release shipped for Android only. No Docker image existed. Worst of all, daily Carbon CVE triage had timed out at `2m0s` for four straight mornings because high-effort CLI thinking overran its deadline before printing a single byte of JSON.
+
+We closed all three in `sanctum-config` (`b763e60`) with `51/51` unit tests green in `windu/test_windu_security.py`:
+
+| # | Gap found on disk | Permanent fix | Live verification |
+|---:|---|---|---|
+| 1 | `chalet` lacked a local auto-patcher under `HUB-1` | Deployed root-owned `/Library/Sanctum/libexec/chalet-security-patch.sh` and LaunchDaemon `haus.sanctum.chalet-security-patch` (daily `05:30 EST`, 2 hours before Windu's `07:40 EST` sweep) | `chalet` rolled `node` to `v26.15.1`, `python@3.14` to `3.14.11` (re-pinned), `tailscale` and `tailscaled` to `1.106.7`, and passed rerun idempotency; unit test locks allowlists to Windu |
+| 2 | Wasted Firewalla SSH pulls for non-Docker Tailscale releases | Added `_docker_hub_tag_exists` and `_resolve_tailscale_docker_version` pre-check in `windu-threat-watch.py` | `--patch-only` verified `v1.106.7` absent on Docker Hub (`latest=v1.106.6`) and held both Firewallas with zero SSH calls |
+| 3 | Four-day `carbon: null` triage outage (`2m0s` CLI timeout) | Routed `ask_carbon` through local `sanctum-agy-proxy` (`:6543`) with `("gemini-4-carbon-low", "gemini-fast")` and `180s` sandboxed CLI fallback | Live sweep completed Carbon triage in `10s` (`carbon_ok=true`, 9 structured findings confirming `CVE-2026-143945` patched across `manoir`, `yoda`, and `chalet`) |
+
+## One remote chalet reboot, and one stale socket caught
+
+Windu doctor read `7/7 OK`. [The Wizard](/agents/wizard/) triggered the `macOS 27.3` (`26C62`) upgrade on `chalet` remotely over interactive SSH while keeping `manoir` online as its mutual `2-of-3` Vault Armor witness. `chalet` returned on `27.3` at `00:27 EST`. On boot, `haus.sanctum.vault-armor` exited `0` and auto-unlocked `/Volumes/SanctumVault`. `tailscaled` resumed on `1.106.7`, and `manoir` verified both `lan-manoir-fw` and `peer-chalet` DLEQ witnesses valid.
+
+Post-reboot verification caught one real failure fast. `com.sanctum.colima` was crash-looping on stale `ha.pid`, `vz.pid`, and `ha.sock` files left under `~/.colima/_lima/colima/` by the OS restart. We cleared those three files and re-bootstrapped `system/com.sanctum.colima`. `colima` (`vz`), `homeassistant`, and `ha-brain-frontdoor` came straight back up. On `manoir`, updating `scripts/pre-reboot-check.sh` (`68753f8`) to check `templates/launchagents` alongside `launchagents` cleared its single false warning (`PASS=13 WARN=0 FAIL=0`, `VERDICT: SAFE TO REBOOT`).
+
+## Benchmarking Muse Glimmer 1.5 with DFlash2
+
+While `manoir` and `mbp` staged their `macOS 27.3` downloads, we pulled `mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` (`18.2 GiB`) and Meta's official BF16 `DFlash2` drafter (`meta-models/Muse-Glimmer-1.5-30B-assistant`, `5.2 GiB`). Every tensor matched our native Rust [Sanctum MLX](/architecture/sanctum-mlx/) loader (`2,772,159,744` drafter params, zero skipped weights). Quantized in memory to `q4g64`, the 30B dense tower plus drafter fit in `17.70 GB` peak RAM on `manoir`'s M4 Pro (`273 GB/s`). At `bs=8`, decode climbed from `14.66 tok/s` to `23.85 tok/s` mean (`1.63x`) and `32.6 tok/s` peak (`2.27x`).
+
+An early Tier 1 probe exposed a sharp dialect mismatch. Stock `sanctum-mlx` still emitted Glimmer 1.0's hardcoded `Reasoning strength: high.` and clipped `384`-token fast prompts (`F01=0.20`, `F02=0.00`). Adding opt-in `SANCTUM_MLX_GLIMMER_V15=1` in `sanctum-rs` (`336300c`, `598/598` unit tests green) mapped Glimmer 1.5's numeric `8 / 32 / 256 / 512` levels and added a direct `to=user` fast path. Under full 20-task [Sanctum Benchmark](/operations/sanctum-benchmark/) evaluation with randomized blind `claude-opus-max` grading, Glimmer 1.5 took #1 on `manoir` (`0.9044` overall) and #1 across the entire local fleet on Tier 2 Deep (`0.8900`, edging out the `341 GB` `DeepSeek-V4.1-Flash` at `0.8885`, and winning `I10` `vc_partner_redteam` at `8.8/10`).
+
+The cabin now locks its own windows every morning at `05:30 EST`. Both sites hold live witnesses across the valley, and the 30B prism waits on disk whenever our haus needs dense local reasoning without leaving `manoir`.
