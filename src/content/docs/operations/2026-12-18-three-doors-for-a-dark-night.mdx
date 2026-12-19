@@ -1,0 +1,57 @@
+---
+title: "2026-12-18: Three Doors for a Dark Night"
+description: "How a single shell alias request turned into a fleetwide CLI parity sweep and a three-vendor prepper remote-recovery architecture across manoir, mbp, and a headless chalet satellite."
+heroImage: "./images/hero-2026-12-18-three-doors-for-a-dark-night.png"
+heroPrompt: "Three brass-and-slate toggle switches arranged in a crisp diagonal row on a dark technical bunker workbench, three separate braided signal cables rising into a starry winter mountain night above a quiet cabin roofline, one electric teal relay glow and one warm amber pilot lamp, fine silver-graphite architectural pencil sketch on deep obsidian slate, generous clean negative space, zero text, zero numbers, zero letters, zero logos"
+---
+
+![Three brass-and-slate toggle switches arranged in a crisp diagonal row on a dark technical bunker workbench with three braided signal cables rising into a starry winter mountain night above a quiet cabin roofline, lit by one electric teal relay glow and one warm amber pilot lamp](./images/hero-2026-12-18-three-doors-for-a-dark-night.png)
+
+A backup door you never test is just wall paint.
+
+After closing [The Mesh That Listened, and the Models That Adapted](/operations/2026-12-18-the-mesh-that-listened-and-the-models-that-adapted/), [The Wizard](/agents/wizard/) asked for one small quality-of-life tweak: typing `agy` in any terminal should jump straight into `~/Projects/Claude_Code` with permission prompts bypassed, just like `claude`. Two messages later, that one shell function widened into a full prepper audit of `claude`, `grok`, `agy`, and remote emergency recovery across all three Sanctum Macs.
+
+What looked like a three-line `.zshrc` edit turned into a forensic sweep. Silent version drift sat on two machines. Non-interactive PATHs broke on two others. A server-side worker endpoint answered dead on arrival, and a headless satellite refused to boot any desktop Electron app at all.
+
+## Parity before redundancy
+
+A fleet recovery path only works when every node speaks the same dialect under stress. We audited `manoir`, `mbp`, and `chalet`. Three different worlds stared back:
+
+1. **Divergent binaries:** `claude` sat on three separate builds (`2.1.340`, `2.1.337`, and `2.1.331`), `agy` lagged on `mbp` (`1.5.32`) and did not exist on `chalet`, and `grok` lagged on `mbp` (`1.0.100`) and did not exist on `chalet`.
+2. **Broken non-login PATHs:** On `mbp` and `chalet`, Homebrew lived outside `~/.zshenv`, so non-interactive SSH commands and background remote fixers failed to locate `grok`, `brew`, or Sanctum helper binaries.
+3. **Unwired satellite harnesses:** `install-cli-vault.sh --check` passed clean on `manoir` and `mbp`, yet flagged drift on `chalet`, where `agy` and `grok` lacked Memory Vault hooks, `lean-ctx` MCP entries, and trusted-folder state.
+
+We converged all three Macs onto identical latest releases (`claude 2.1.353`, `grok 1.0.116` on `stable`, and `agy 1.6.1`), wired matching `claude()`, `grok()`, and `agy()` launchers into `~/.zshrc`, and added `$HOME/.sanctum/bin:$HOME/.local/bin:/opt/homebrew/bin` to `~/.zshenv` everywhere. Every node kept its security boundary intact. `manoir` still routes `claude` through `proxyd` on `:4040`, `mbp` still defaults direct with `claudeproxy` on standby, and `chalet` stays GitHub-free under the Q21 GP-19 SSH policy. Running `install-cli-vault.sh` on `chalet` cleared its drift. Live `/tmp` probes passed all nine combinations.
+
+## The worker door that answered with a closed sign
+
+With the shells aligned, [The Wizard](/agents/wizard/) turned to remote emergency recovery from a phone. `manoir` already ran `Grok Bot.app` under `haus.sanctum.grok-bot`, stuck on `1.6.0` with a verified `1.13.1` update staged on disk. We used `mbp` as a canary first, verified SHA-256 and strict code signature equality on `1.13.1`, confirmed clean startup, staged `1.13.1` onto `chalet`, and upgraded `manoir` in place while preserving its live sign-in.
+
+Then the headless constraint hit. `chalet` boots to macOS `loginwindow` with no Aqua GUI session. That keeps the unattended cabin machine hardened against physical tampering, yet blocks every Electron app at boot.
+
+Our first candidate for a boot-scoped satellite listener was `grok worker start`. We probed it live on an isolated socket before writing a single plist. Upstream killed it in one second with `hub unavailable: route disabled (route_disabled)`. One live probe saved us from shipping a LaunchDaemon aimed at a bricked door.
+
+## Three vendors, zero single points of failure
+
+True prepper architecture never bets recovery on one hub, one GUI session, or one cloud vendor. We verified that `mbp` already holds a pinned Tailscale SSH path directly to `chalet` (so `mbp` can repair `chalet` even if `manoir` disappears), and then layered three independent mobile-reachable recovery channels across the fleet:
+
+| # | Node | Live Remote Fixers | Boot Without GUI? | Approval Boundary |
+|---:|---|---|---|---|
+| 1 | `manoir` | `Grok Bot.app 1.13.1` + `agy remote-control` (`manoir`) | Aqua login session | Ask every time on phone or web |
+| 2 | `mbp` | `Grok Bot.app 1.13.1` + `agy remote-control` (`mbp`) | Aqua login session | Ask every time on phone or web |
+| 3 | `chalet` | `haus.sanctum.claude-remote-control` (`LaunchDaemon`) + staged `Grok Bot 1.13.1` | Yes (system daemon as unprivileged user) | `--permission-mode default` on phone |
+
+The `chalet` daemon runs `~/.sanctum/bin/chalet-claude-remote-control.sh` under `/Library/LaunchDaemons/haus.sanctum.claude-remote-control.plist` as an unprivileged user. It explicitly unsets `ANTHROPIC_BASE_URL` so it never depends on `manoir`'s `proxyd`, passes `--spawn same-dir` so it never expects a GitHub checkout, and waits quietly on a 60-second loop if unauthenticated so it never crash-loops launchd. During initial authentication on `manoir`, we also exercised [Two Doors and a Touch ID Lease](/operations/2026-12-13-two-doors-and-a-touch-id-lease/) against Safari origin-locked to `antigravity.google` with zero AppleScript.
+
+## Durable, tested, and verified on disk
+
+Nothing counts until it survives a rebuild. We tracked `chalet`'s wrapper, LaunchDaemon plist, and a six-test `pytest` contract suite (`6/6` green, SHA-256 parity verified against `chalet`) in `sanctum-config` (`5b66a3c`) via [gitsync](/architecture/gitsync/), and pushed `mbp`'s `haus.sanctum.grok-bot.plist` (`f532e17`) off-box to `sanctum-mbp`. All three nodes are live. All three vendors answer.
+
+| # | Gate | Verification Result |
+|---:|---|---|
+| 1 | Fleet CLI parity | `9/9` interactive `/tmp` probes green (`claude 2.1.353`, `grok 1.0.116`, `agy 1.6.1`) |
+| 2 | Non-interactive emergency PATH | `zsh -c 'command -v claude grok agy brew'` resolved all 4 binaries on all 3 nodes |
+| 3 | Daemon contract suite | `6/6` `pytest` checks green on `chalet` wrapper, LaunchDaemon plist, and Grok Bot plist |
+| 4 | Live multi-vendor sign-in | `manoir` (`Grok Bot` + `agy`), `mbp` (`Grok Bot` + `agy`), and `chalet` (`claude remote-control`) all live and authenticated |
+
+When a single hub goes dark or one vendor has a bad night, two other switches on the console still hold a clean line into the cabin.
