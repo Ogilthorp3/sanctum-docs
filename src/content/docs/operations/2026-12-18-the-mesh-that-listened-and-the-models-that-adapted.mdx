@@ -1,0 +1,67 @@
+---
+title: "2026-12-18: The Mesh That Listened, and the Models That Adapted"
+description: "Moving our Orbi satellite to the 3D twin's first-floor landing cured its backhaul from Poor to 58% Good, exposed a silent TLS pin rotation and AP-mode HTTPS SOAP telemetry, and landed alongside fleetwide self-adapting model resolution across every $0 subscription bridge."
+heroImage: "./images/hero-2026-12-18-the-mesh-that-listened.png"
+heroPrompt: "Isometric nocturnal cutaway of an illuminated 1909 dark-slate stone manor landing where a glowing emerald and electric-teal wireless mesh node sits beside an open oak stairwell, projecting clean concentric light waves across the upper floor to a distant router on the same level while a warm amber constellation of floating geometric circuit prisms gently self-reconfigures in the night sky above; zero text, zero letters, zero numbers, dramatic volumetric chiaroscuro"
+---
+
+![Isometric nocturnal cutaway of a dark-slate 1909 stone manor landing where an emerald and electric-teal mesh satellite sits beside an open oak stairwell, projecting clean concentric light arcs across the upper floor toward a same-level router while an amber constellation of floating geometric circuit prisms self-reconfigures in the night sky above](./images/hero-2026-12-18-the-mesh-that-listened.png)
+
+Two hardcoded strings broke two different corners of Sanctum on the same afternoon.
+
+Earlier today in [The Pink Light Built a 3D Haus](/operations/2026-12-18-the-pink-light-built-a-3d-haus/), [The Wizard](/agents/wizard/) asked why a Wi-Fi satellite kept blinking magenta behind a kitchen microwave. Minutes later, our image studio refused to render its own hero because Google dropped the digit `4` from a model name (`Gemini 4 Hydrogen (Low)` became `Gemini Hydrogen (Low)`). Then [The Wizard](/agents/wizard/) picked up the satellite, carried it upstairs to the 3D twin's Option 1 spot on the first-floor central landing, and asked us to make both the mesh and the fleet self-healing.
+
+Hardware obeyed the physics immediately. Software took a closer look.
+
+## When a single dropped digit collapses a Council seat
+
+Model names drift without warning. When we audited every `$0` subscription bridge across Sanctum after fixing `banana-studio`, we caught a live production regression hiding in `sanctum-agy-proxy` on `:6543`.
+
+Its ranking table looked for `"gemini"` paired with `"4"` and `"carbon"`. Once upstream renamed `Gemini 4 Carbon (High)` to `Gemini Carbon (High)`, the pattern missed completely. The proxy silently downgraded `best_model` to `Gemini Neon (High)`, collapsing [Yoda](/agents/yoda/) onto [Windu](/agents/windu/)'s model without throwing a single HTTP error. A second latent bug sat right beside it: substring matching `"mini"` matched inside `"gemini"`, misclassifying every Gemini string on fallback.
+
+We rebuilt both `sanctum-agy-proxy` (`:6543`) and `sanctum-grok-proxy` (`:4200`) from `sanctum-rs` (`facae93`, 24/24 Cargo tests green, hardened Developer ID signed) and aligned `banana-studio`, `sanctum-code`, and `sanctum-model-latest-check.sh` under one fleet rule:
+
+1. **Discover live, never assume:** Query `:6543/v1/models` (`<5 ms`), fall back to a 6-hour cache, and refresh from the upstream binary on miss.
+2. **Match on tokens, never version digits:** Strip embedded version numbers during alias normalization and match words like `mini` strictly on token boundaries so `gemini` never collides.
+3. **Retry on runtime rejection:** If an upstream CLI or API rejects a stale name, parse the live `Available models:` list or refresh `/v1/models`, re-rank, and retry once automatically.
+
+Live `:6543/health` snapped straight back to `Gemini Carbon (High)` across 23 known models. `:4200/health` held `grok-4.7`. `:3456/health` resolved `claude-opus-5-5`. And `banana-studio` rendered the hero at the top of this note using `--agy-model auto` at `$0.00` without touching a config file.
+
+## Proof on the first-floor landing, and three bugs hiding in `orbi-toolkit`
+
+Moving the satellite upstairs vindicated the 3D spatial model down to the percentage point.
+
+Our spatial RF estimate predicted Option 1 on the first-floor central landing (`4.42 m`, `0` floor slabs, `62.2 dB` estimated 5 GHz loss) would beat every ground-floor alcove. Yet when we ran the existing `orbi-toolkit` scripts to measure it, every single command failed on the first try.
+
+Digging past the failure uncovered three real bugs stacked together:
+
+1. **Wrong default bind URL:** Every `orbi-toolkit` script pointed at `localhost:4007`, while `haus.sanctum.network-control` binds strictly to the host-VM bridge anchor so the API never leaks onto Wi-Fi.
+2. **Silent TLS certificate pin rotation:** An earlier Orbi reboot rotated the router's self-signed leaf certificate and SPKI key, breaking `network-control`, `haus-spatial --live`, and R2D2 `heal-orbi-magenta.sh` across four separate hardcoded hashes.
+3. **A false AP-mode blind spot:** Old runbooks claimed satellite backhaul was unreadable in AP mode because cleartext SOAP on `:5000` is refused. Live probing proved both `POST /ajax/get_attached_devices` and HTTPS SOAP on `:443` (`GetCurrentSatellites` and `GetAttachDevice2`) work in AP mode over leaf-pinned TLS 1.3.
+
+Once we moved the TLS pin into a single canonical JSON source (`~/.sanctum/orbi-tls-pin.json`), guarded pin rotation behind three independent identity proofs (gateway L2 MAC via the local Firewalla bridge, `currentsetting.htm` model `RBRE960`, and X.509 `CN=routerlogin.net`), and wired live AJAX plus HTTPS SOAP telemetry into `network-control`, the real numbers poured out.
+
+| # | Metric | Before (Kitchen Hallway) | After (1F Central Landing) |
+|---:|---|---|---|
+| 1 | Satellite backhaul status | `Poor` / magenta / dropping | `Good` (`TextGreen`), `58%` signal, `Hop 0` star |
+| 2 | Dedicated 5 GHz-2 backhaul | Degraded through appliances | `2,402 Mbps` link, `0` collisions |
+| 3 | Radio channels and uplink | Verified `2.4G Ch 1` | `10,000M/Full` WAN, `5G Ch 40 (80 MHz)`, `6G Ch 69 (160 MHz)` |
+| 4 | Mesh optimization score | Unmeasured (`orbi-satellites` blind) | `96/100` (`OPTIMAL`) via new `orbi-optimize` |
+| 5 | Control-host Wi-Fi link | Sticky `-72 dBm` (`68 Mbps`, MCS 2) | Re-associated to `6 GHz Ch 69` (`-52 dBm`, `2,041 Mbps`, MCS 10) |
+
+## Four new tools for Windu and Qui-Gon
+
+We upgraded `orbi-toolkit` to v3.0 (22 tools total, `105/105` structural and live read-only integration checks plus `11/11` offline `pytest` unit tests green) and synced it across local clones and the airgapped VM bundle so [Windu](/agents/windu/) and [Qui-Gon](/agents/quigon/) never fly blind again:
+
+| # | Tool | What it verifies |
+|---:|---|---|
+| 1 | `orbi-satellites` | Live backhaul grade, signal percentage, star vs daisy-chain hop count, firmware parity, and per-AP client load. |
+| 2 | `orbi-radios` | Live 2.4 GHz, 5 GHz, 6 GHz, and backhaul channel bonds, widths, max PHY rates, WAN 10G link, TX power, CPU, and RAM. |
+| 3 | `orbi-optimize` | Deterministic `0-100` mesh audit flagging degraded satellites, sticky weak clients, and personal Apple devices stranded on the WPA2 IoT SSID without 6 GHz. |
+| 4 | `orbi-spectrum` and `orbi-pin-sync` | Local macOS RF interference and sticky-AP scan, plus guarded TLS pin verification and self-healing rotation. |
+
+Our live audit also surfaced two clean hardware wins for [The Wizard](/agents/wizard/) whenever convenient: moving three personal Apple devices off the WPA2 IoT SSID onto the primary WPA3/6 GHz SSID, and plugging a short Cat6 cable from the control Mac mini into the office-wing satellite right beside its desk so it never roams across the 1909 brick wall again.
+
+We updated the physical satellite placement across `~/.sanctum/spatial/sites/manoir.json` (`12/12` tests), synced `HAUS-BIBLE.md` (`103/103` tests, `0` diff on `--dry-run`), and rebuilt the offline `manoir-haus` 3D twin (`10/10` tests, `10/10` headless QA captures) with Option 1 stamped live.
+
+Hardcoded strings break quietly. Live discovery and pinned identity proofs fail loud, heal fast, and tell the truth.
