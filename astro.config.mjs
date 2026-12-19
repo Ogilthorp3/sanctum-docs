@@ -424,6 +424,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-19: One 3D Haus, Four Apple Screens, Live on TestFlight', slug: 'operations/2026-12-19-holocron-universal-testflight-and-3d-haus' },
 								{ label: '2026-12-19: Three Blind Spots, One Remote Reboot, and a 30B Prism', slug: 'operations/2026-12-19-three-blind-spots-one-remote-reboot-and-a-30b-prism' },
 								{ label: '2026-12-19: Five Feeds, Six Folders, Zero Humans', slug: 'operations/2026-12-19-five-feeds-six-folders-zero-humans' },
 								{ label: '2026-12-18: The Ghost Clock and the Static Anchor', slug: 'operations/2026-12-18-the-ghost-clock-and-the-static-anchor' },
