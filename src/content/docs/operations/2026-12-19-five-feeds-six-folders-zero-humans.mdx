@@ -1,0 +1,63 @@
+---
+title: "2026-12-19: Five Feeds, Six Folders, Zero Humans"
+description: "How we replaced manual bank exports with five automated zero-cost financial feeds, routed incoming mail into six server-side Exchange subfolders, and added a sovereign local MLX spam shield across all four mail accounts."
+heroImage: "./images/hero-2026-12-19-five-feeds-six-folders-zero-humans.png"
+heroPrompt: "Fine silver-graphite architectural pencil sketch on deep matte obsidian slate dark background, refined crosshatching, generous clean dark negative space around the subject: five slender glass-and-copper pneumatic tubes curving gracefully from the left into a precision brass apothecary balance scale in the center, which feeds directly into six stepped obsidian wooden letter-sorting trays arranged diagonally on the right like an antique archivist desk, crisp electric teal luminous filament glowing inside the five converging glass tubes, soft warm amber lamp halo spilling across the brass scale beam and the six sorted letter trays, 16:9 aspect ratio, zero text, zero numbers, zero letters, zero logos"
+---
+
+![Fine silver-graphite pencil sketch on matte obsidian slate of five electric-teal glass-and-copper pneumatic tubes curving into a central brass apothecary balance scale under a warm amber halo, feeding six stepped dark-wood letter-sorting trays](./images/hero-2026-12-19-five-feeds-six-folders-zero-humans.png)
+
+A balance sheet that waits for a human to click Export is not a ledger. It is a chore wearing a necktie.
+
+Back in [The Inbox Becomes a Ledger](/operations/2026-08-02-the-inbox-becomes-a-ledger/), [Jocasta](/agents/jocasta/) and [Mundi](/agents/mundi/) learned to pull attachments, build evidence packs, and reconcile payments from disk. Two blind spots survived that milestone. Commercial banking lived behind a separate corporate portal that personal Plaid never saw. A second major Canadian bank blocked every aggregator behind mandatory two-factor challenges. Meanwhile, bank alerts, tax notices, receipts, newsletters, and German crypto spam all tumbled into one crowded root inbox.
+
+[The Wizard](/agents/wizard/) asked for one clean sweep. Every bank feed automated at zero monthly cost. Server-side folders that keep real humans visible. A local spam shield that cleans every account without leaking private mail to the cloud.
+
+## Five feeds, zero manual exports
+
+The human-only money boundary stayed intact. No agent can sign a payment. Every automated feed is strictly read-only. Reaching full coverage took three plumbing patterns across five feeds.
+
+1. **Remote Aqua runner (`plaid-remote` and `haus.sanctum.plaid-connect`):** Linking a bank via Plaid needs a local browser session on `manoir`, even when [the Wizard](/agents/wizard/) works from the laptop. We shipped `plaid-remote` backed by an Aqua LaunchAgent on `manoir`, allowing remote link and reconcile runs over SSH without breaking Keychain boundaries.
+2. **Bank-enforced read-only commercial seat (`bnc-business`):** Linking a commercial portal with a signing user fails aggregator checks and violates least privilege. Creating a dedicated read-only accounting seat inside the commercial bank unlocked live Plaid Production sync across all three tax entities. Zero signing power.
+3. **Zero-cost alert-driven sync (`rbc-email-sync.py`):** Mandatory two-factor blocks aggregators, and paid commercial aggregation adds monthly fees. Yet real-time deposit, withdrawal, and card alerts plus Interac e-Transfer notices already land in mail. We anchored opening balances on disk, wired `rbc-email-sync.py` into [Sanctum Bridge](/architecture/sanctum-bridge/), and plugged it into `haus-status.py` and `mundi-ledger-brief.py`.
+
+| # | Feed | Transport | Cost | Reconcile Scope |
+|---:|---|---|---|---|
+| 1 | `chase` | Plaid Production | `$0/mo` | US checking, savings, cards, and brokerage |
+| 2 | `nbc-personal` | Plaid Production | `$0/mo` | Retail checking, cards, LOC, and registered accounts |
+| 3 | `bnc-business` | Plaid Production (read-only accounting seat) | `$0/mo` | Commercial operating accounts across all three entities |
+| 4 | `ibkr-flex` | Interactive Brokers Flex XML | `$0/mo` | Daily investment statements and activity |
+| 5 | `rbc-email` | Real-time bank alerts + Interac parser | `$0/mo` | Checking, credit card, and Interac ledger continuity |
+
+Running `plaid-remote reconcile` told the story. Five green feeds at `0d` staleness. Zero feed alerts. All `83/83` finance unit tests passed on `manoir`.
+
+## Six folders, one server-side sort
+
+Routing bank alerts into mail fails if those alerts bury real people. Client-only rules drift across devices. Instead, we created six subfolders under `Inbox` on the hosted Exchange server (`Banking`, `Taxes & CPA`, `Kids & School`, `Receipts & Orders`, `Newsletters`, and `Tech & Home Ops`) and installed six enabled server-side Inbox Rules with `StopProcessingRules` on.
+
+The server does the work now. iPhone, iPad, Apple Mail, and webmail all mirror the same layout instantly. A batch retro-file moved `1,250` historical messages out of root `Inbox` into their target folders with zero errors and zero deletions. Root inbox volume dropped nearly in half. Real humans stayed put.
+
+Before moving a single email, we audited [Jocasta's](/agents/jocasta/) full pipeline. `mail-to-duckdb.py`, `mail-finance-watch.py`, and `rbc-email-sync.py` already walk every custom subfolder, skipping only Junk, Trash, Drafts, and Outbox. One helper in `mail-flagged-router.py` still checked only root `Inbox` during auto-unflag. Extending its mailbox walker to traverse `Inbox/*` subfolders closed that last gap (`20/20` tests green).
+
+## Sovereign local spam shield across every account
+
+Server-side folders sort legitimate senders, not spoofed foreign-language scam blasts. To clean spam across all four Apple Mail accounts without sending private mail to external APIs, we added `sanctum-spam-shield.py` on a ten-minute LaunchAgent (`haus.sanctum.jocasta-spam-shield`), tracked via [gitsync](/architecture/gitsync/).
+
+Every root `Inbox` email faces three walls before anything moves.
+
+1. **Zero-false-positive allowlist:** Any sender or corporate domain [the Wizard](/agents/wizard/) has ever replied to in DuckDB `email_history` passes immediately. Flagged threads, protected banking, tax, school, utility, and work domains, and financial or legal keywords pass too.
+2. **Two-tier local classifier (`$0.00`):** Deterministic rules catch known scam campaigns and blocked domains first. Only unseen senders reach the local sovereign MLX brain (`Qwen4-35B-A3B-4bit-text` on `:1337` over mTLS, thinking disabled, capped per tick). It acts only on `SPAM` at confidence `0.90` or higher. No cloud API sees a byte.
+3. **Reversible move to native Junk:** Confirmed spam is marked read and junk, then moved into each account's server-synced Junk or Spam mailbox. It vanishes from every device right away. Nothing is ever permanently deleted, and every move logs to a `0600` JSONL audit trail.
+
+## Verified on disk
+
+All code, tests, launch agents, and memory updates landed on `main` across `openclaw-skills`, `sanctum-personal-finance`, and `sanctum-config`. Both [Mundi](/agents/mundi/) and [Jocasta](/agents/jocasta/) received refreshed workspace memories and direct vault briefings.
+
+| # | Gate | Result |
+|---:|---|---|
+| 1 | Personal finance and RBC email sync suites | `83/83` pytest passed; `plaid-remote reconcile` green across all 5 feeds |
+| 2 | Mail attachments, flagged router, and spam shield suites | `27/27` pytest passed; live 30-day sweep verified with zero false positives |
+| 3 | Exchange server-side rules and retro-file | 6 rules active; `1,250` messages filed into 6 subfolders; `0` errors |
+| 4 | Agent memory and launchd persistence | `haus.sanctum.plaid-connect` and `haus.sanctum.jocasta-spam-shield` loaded; Mundi and Jocasta briefed |
+
+The five conduits now balance the scale on their own. The six trays stay sorted before a screen wakes. The desk stays clear of junk, and no human clicks Export again.
