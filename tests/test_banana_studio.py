@@ -273,6 +273,14 @@ def test_select_coordinator_model_adapts_across_renames_and_future_codenames():
     sel_fut, _ = bs.select_coordinator_model("auto", unknown_future)
     assert sel_fut == "Gemini 6 Lithium (Low)"
 
+    # Token-boundary guard: "gemini" must NOT falsely match the fast token "mini"
+    mini_vs_pro = [
+        {"slug": "gemini-6-carbon-low", "name": "Gemini 6 Carbon (Low)"},
+        {"slug": "gemini-6-mini-low", "name": "Gemini 6 Mini (Low)"},
+    ]
+    sel_mini, _ = bs.select_coordinator_model("auto", mini_vs_pro)
+    assert sel_mini == "Gemini 6 Mini (Low)"
+
 
 def test_runtime_self_healing_retry_on_invalid_model_selection(monkeypatch, tmp_path):
     bs = _load_module()

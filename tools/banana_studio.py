@@ -817,8 +817,9 @@ def _coordinator_rank(entry: dict[str, str]) -> tuple[int, int, int, int, int, i
     fast_tier = 1
     fast_sub = 99
     if is_gemini == 0:
+        tokens = set(re.findall(r"[a-z]+", combined))
         for idx, tok in enumerate(_FAST_CODENAME_ORDER):
-            if tok in combined:
+            if tok in tokens:
                 fast_tier = 0
                 fast_sub = idx
                 break
