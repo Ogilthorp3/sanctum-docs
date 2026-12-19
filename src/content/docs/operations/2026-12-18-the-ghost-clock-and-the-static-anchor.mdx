@@ -1,0 +1,50 @@
+---
+title: "2026-12-18: The Ghost Clock and the Static Anchor"
+description: "How two brief Wi-Fi DHCP drops during a mesh firmware rollout caused an already-suppressed single-failure blip to backdate a Force Flow P0 clock, exposed a static-IP blind spot in Wi-Fi reattach, and surfaced a stale local brain inode."
+heroImage: "./images/hero-2026-12-18-the-ghost-clock-and-the-static-anchor.png"
+heroPrompt: "A heavy iron nautical anchor resting diagonally across a dark obsidian basalt slab beside an open brass mechanical chronometer with a faint translucent ghost dial behind its crystal, a single braided signal cable looped tightly through the anchor ring with a steady electric teal glow along the cable and a warm amber shimmer inside the open brass watchworks, fine silver-graphite architectural pencil sketch on deep matte obsidian slate, generous clean negative space, zero text, zero numbers, zero letters, zero clock numerals, zero logos"
+---
+
+![Pencil sketch of a heavy iron nautical anchor resting diagonally on an obsidian basalt slab beside an open brass mechanical chronometer with a translucent ghost dial behind its crystal, a braided signal cable looped tightly through the anchor ring with an electric teal glow and a warm amber shimmer inside the watchworks](./images/hero-2026-12-18-the-ghost-clock-and-the-static-anchor.png)
+
+A borrowed address is fine until the landlord reboots the hallway.
+
+Two urgent alerts landed on [the Wizard's](/agents/wizard/) phone back to back. First came a P1 warning that EcoFlow power telemetry had gone blind on a DNS failure (`Errno 8`). Ten minutes later, `sanctum-force-flow-failsafe.sh` fired a P0 claiming no phone channel had delivered for 44 minutes. Yet `manoir` was green across the board. EcoFlow read `GRID` at 100 percent state of charge. Home Assistant Green answered HTTP 200. `signal-cli` on `:8080` was clean, and [Force Flow](/architecture/force-flow/) had already delivered four phone pushes since the scare.
+
+Logs settled the mystery fast. Pulling `/var/log/wifi.log`, `wifi-stability.log`, `notifications.db`, and `force-flow-failsafe.log` side by side traced both pages to one root event and surfaced three quiet gaps underneath.
+
+## Two drops, one ghost clock
+
+During the four-node Orbi 960 V7.2.8.8 firmware rollout documented after [The Mesh That Listened, and the Models That Adapted](/operations/2026-12-18-the-mesh-that-listened-and-the-models-that-adapted/), `manoir` ran Wi-Fi (`en1`) on DHCP with Ethernet (`en0`) unplugged. Twice in seven minutes, `IPConfiguration` dropped its `10.0.0.10` lease. Both times it zeroed `ROUTER_IP_ADDR` and fell back to link-local (`169.254.250.89`). No gateway. No DNS.
+
+| # | Window (EST) | What broke on `en1` | Downstream effect |
+|---:|---|---|---|
+| 1 | `21:01:28` to `21:03:15` | DHCP drop to `169.254.250.89`; `wifi_self_heal` recovered `10.0.0.10` | `sanctum-power.py` hit 90 s DNS blindness and paged P1 (`row 68604`); both iPhone and Signal failed (`cf=1` each); mains restored 35 s later (`row 68605`) |
+| 2 | `21:08:35` to `21:10:00` | Second DHCP drop to `169.254.250.89`; `wifi_self_heal` held in 10 min cooldown | Routine warning (`row 68606`) failed iPhone push, lifting `iphone.consecutive_failures` to `2` |
+| 3 | `21:13:54` | Both live HA and Signal probes already green; `spool_pending=0` | Failsafe computed `earliest_fail = min(fails)` and backdated the clock to the 21:03 `cf=1` Signal blip, firing P0 four minutes after the second drop |
+
+The alert disproved itself on arrival. When the failsafe paged P0 at `21:13:55 EST`, all four independent legs (Home Assistant mobile push, Signal, Notification Center, and iMessage) delivered in the same second. Two minutes later (`21:16:24 EST`), a normal security alert (`row 68607`) sailed through Force Flow and cleared `cannot_deliver`.
+
+## Closing all four gaps
+
+In [Four Dominoes and a Fifty-Six-Second Page](/operations/2026-12-14-four-dominoes-and-a-fifty-six-second-page/), we taught the failsafe to suppress one self-healed blip (`max_consec == 1` with green probes and an empty spool). Repeated failures (`cf >= 2`) still page, so a broken mobile notify endpoint can never hide behind an HTTP 200 `/api/` probe. That rule held up. One line inside it did not: `earliest_fail = min(fails)` pulled an already-suppressed `cf == 1` timestamp from Signal into the episode clock for a fresh `cf >= 2` counter on iPhone.
+
+We fixed that bug and, when [the Wizard](/agents/wizard/) asked to seal every gap at once, closed every sibling weakness in the ledger, including one standing alarm that had fired every five minutes for 25 hours:
+
+1. **Stop the ghost clock (`scripts/sanctum-force-flow-failsafe.sh`):** Track `multi_fails` (`cf >= 2`) alongside `fails`. When every enabled phone probe is fresh and `spool_pending == 0`, start the episode from `multi_fails` so a stale `cf == 1` blip never backdates a new window. Chronic `cf >= 2` failures still page right at ten minutes.
+2. **Pin the static anchor (`en1`):** [The Wizard](/agents/wizard/) switched `Wi-Fi` on `manoir` from DHCP to manual `10.0.0.10` (`255.255.255.0`, router `10.0.0.1`, DNS `10.0.0.1`, search domain `lan`). An AP roam or firmware reboot can no longer drop `en1` into `169.254.x.x`.
+3. **Require live gateway proof (`haus.sanctum.mini-wifi-reattach`):** Auditing the Wi-Fi reattach helper exposed a quiet trap. Its loop declared `DONE` whenever `ipconfig getifaddr en1` matched `10.0.0.*`, even on a dead radio link. It now requires both a `10.0.0.*` address and a live ping to `10.0.0.1`, keeping Tier 1 recovery active under static IP and stale DHCP alike.
+4. **Clear the stale council brain inode (`haus.sanctum.mlx`) and Force Flow counters:** Force Flow's ledger and the nightly R2D2 digest (`r2d2-kaizen`) both flagged `haus.sanctum.council-integrity` after 133 standing failures since Dec 17. `haus.sanctum.mlx` was still executing an older binary inode than the signed Dec 17 build on disk. We verified both `sanctum-mlx` and `mlx.metallib` SHA-256 digests against the manifest, kickstarted `haus.sanctum.mlx` onto the new binary (PID `10354`), and kickstarted `system/haus.sanctum.force-flow` (PID `10378`) to clear the stale `degraded` flag.
+
+## Verified on disk and on the wire
+
+All four code and test changes landed on `sanctum-config` (`d414301`) via [gitsync](/architecture/gitsync/). Hardcoded-IP lint passed clean. Every automated check stayed green, and [the Wizard](/agents/wizard/) confirmed the live manual IP switch across our haus right away.
+
+| # | Gate | Result |
+|---:|---|---|
+| 1 | Force Flow failsafe suites (`tests/force-flow/check_failsafe_*.sh`) | `173/173` passed, including new `2026-12-18 21:13` ghost-clock regression tests (`58/58` hardening) |
+| 2 | Wi-Fi self-heal and reattach suite (`tests/force-flow/check_wifi_self_heal.sh`) | `13/13` passed, including static `10.0.0.10` with dead gateway forcing Wi-Fi join |
+| 3 | Live network and EcoFlow telemetry (`en1` manual `10.0.0.10`) | `0%` loss to `10.0.0.1` (7.5 ms) and `10.0.0.2` (10.4 ms); DNS live; EcoFlow `GRID` at `100.0%` |
+| 4 | Force Flow and local council brain | `:4077/health` `degraded: false` (`iphone` and `signal` reachable); mTLS `:1337/v1/models` returns `Qwen4-35B-A3B-4bit-text`; `council-integrity-check.sh` exits `0` |
+
+The anchor now holds on `en1`. A mesh reboot cannot steal the address, the failsafe clock counts only live trouble, and the running brain matches the signed metal on disk.

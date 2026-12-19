@@ -424,6 +424,7 @@ export default defineConfig({
 							label: 'Field Notes',
 							collapsed: true,
 							items: [
+								{ label: '2026-12-18: The Ghost Clock and the Static Anchor', slug: 'operations/2026-12-18-the-ghost-clock-and-the-static-anchor' },
 								{ label: '2026-12-18: Three Doors for a Dark Night', slug: 'operations/2026-12-18-three-doors-for-a-dark-night' },
 								{ label: '2026-12-18: The Mesh That Listened, and the Models That Adapted', slug: 'operations/2026-12-18-the-mesh-that-listened-and-the-models-that-adapted' },
 								{ label: '2026-12-18: Breathing Room Between Bullets', slug: 'operations/2026-12-18-breathing-room-between-bullets' },
