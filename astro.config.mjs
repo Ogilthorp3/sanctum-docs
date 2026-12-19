@@ -295,6 +295,7 @@ export default defineConfig({
 								{ label: 'Holocron GUI', slug: 'architecture/holocron-gui' },
 								{ label: 'The Holocron Bridge (Yoda Chat)', slug: 'architecture/yoda-chat' },
 								{ label: 'Sanctum Signal', slug: 'architecture/sanctum-signal' },
+								{ label: 'Sanctum Discord Constitution', slug: 'architecture/sanctum-discord-constitution' },
 								{ label: 'Force Flow', slug: 'architecture/force-flow' },
 								{ label: 'Briefings', slug: 'architecture/briefings' },
 								{ label: 'Screen Time', slug: 'architecture/screen-time' },
